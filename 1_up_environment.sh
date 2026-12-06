@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DBC_PATH="${DBC_PATH:-data/carla.dbc}"
 VCAN_INTERFACE="${VCAN_INTERFACE:-vcan0}"
 MAP="${MAP:-}"
+AVTP_CAPTURE="${AVTP_CAPTURE:-0}"
 AVTP_DIR="${SCRIPT_DIR}/avtp_network"
 
 usage() {
@@ -39,6 +40,8 @@ Environment variables:
   VCAN_INTERFACE        Virtual CAN interface name, overridden by --vcan if provided (default: vcan0)
   MAP                   CARLA map name, overridden by --map if provided
   VK_ICD_FILENAMES      Force a specific Vulkan ICD file (skips auto-detection)
+  AVTP_CAPTURE          1 = record AVTP traffic to avtp_capture_*.pcap (default: 0, off;
+                        each file can exceed 1.5 GB)
 EOF
 }
 
@@ -94,7 +97,13 @@ echo "Setting up AVTP virtual network..."
 # Remove a ponta veth-s que tiver sobrado de uma sessão interrompida
 # (senão o setup.sh falha com "RTNETLINK answers: File exists").
 sudo ip link delete veth-s 2>/dev/null || true
-sudo bash "${AVTP_DIR}/setup.sh" --capture
+# Captura AVTP (tcpdump em .pcap) só com AVTP_CAPTURE=1: cada arquivo pode passar de 1,5 GB.
+AVTP_SETUP_ARGS=()
+if [[ "${AVTP_CAPTURE}" == "1" ]]; then
+    echo "AVTP_CAPTURE=1: gravando o tráfego AVTP em avtp_capture_*.pcap"
+    AVTP_SETUP_ARGS+=(--capture)
+fi
+sudo bash "${AVTP_DIR}/setup.sh" "${AVTP_SETUP_ARGS[@]}"
 
 # 3. Mover a ponta veth-s para o Host (permite ao CARLA rodar no Host com acesso ao AVTP L2)
 echo "Exposing AVTP sender interface to Host..."

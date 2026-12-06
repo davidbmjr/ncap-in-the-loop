@@ -113,10 +113,11 @@ def game_loop(args):
                 return
             world.tick(clock)
             world.render(display)
-            can_display.render(display)
+            if getattr(world, "show_can", True):
+                can_display.render(display)
             # Render PiP last so it sits above all other overlays.
             
-            if world.rgb_camera_sensor is not None:
+            if world.rgb_camera_sensor is not None and getattr(world, "show_pip", True):
 
                 disp_w, disp_h = display.get_size()
               

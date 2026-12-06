@@ -50,16 +50,19 @@ CARLA_CLIENT_PID=$(pgrep -d ' ' -f "CARLA_client_module.py")
 if [ -n "$CARLA_CLIENT_PID" ]; then
     sudo kill $CARLA_CLIENT_PID
     echo "Waiting for CARLA_client_module (PID $CARLA_CLIENT_PID) to exit..."
-    TIMEOUT=10
-    ELAPSED=0
+    # Espera até 10 s: 50 verificações a cada 0,2 s (antes eram 10 × 0,2 s = 2 s).
+    WAIT_SECONDS=10
+    POLL_INTERVAL=0.2
+    MAX_POLLS=50   # WAIT_SECONDS / POLL_INTERVAL
+    POLLS=0
     while sudo kill -0 $CARLA_CLIENT_PID 2>/dev/null; do
-        if [ $ELAPSED -ge $TIMEOUT ]; then
-            echo "Timed out waiting; force-killing CARLA_client_module."
+        if [ $POLLS -ge $MAX_POLLS ]; then
+            echo "Timed out after ${WAIT_SECONDS}s; force-killing CARLA_client_module."
             sudo kill -9 $CARLA_CLIENT_PID 2>/dev/null
             break
         fi
-        sleep 0.2
-        ELAPSED=$((ELAPSED + 1))
+        sleep $POLL_INTERVAL
+        POLLS=$((POLLS + 1))
     done
     echo "CARLA_client_module (PID $CARLA_CLIENT_PID) stopped."
 else

@@ -79,7 +79,12 @@ while [[ ${#args[@]} -gt 0 && "${args[0]}" == -* ]]; do args=("${args[@]:1}"); d
 if [[ ${#args[@]} -gt 0 && "${args[0]}" == "${FAKE_PY}" ]]; then exec "${args[@]}"; fi
 exit 0
 EOF
-printf '#!/bin/bash\nexit 0\n' > "${STUBS}/sleep"
+cat > "${STUBS}/sleep" <<'EOF'
+#!/bin/bash
+# não dorme; com SLEEP_LOG definido, registra a duração pedida
+[[ -n "${SLEEP_LOG:-}" ]] && echo "$*" >> "${SLEEP_LOG}"
+exit 0
+EOF
 cat > "${STUBS}/pgrep" <<EOF
 #!/bin/bash
 case "\$*" in *CarlaUE4*) exit 1 ;; *) echo ${FAKE_PID} ;; esac
@@ -112,12 +117,13 @@ sb_up() { echo "${WORK}/up_$1"; }
 run_down() {
     local src=$1 tag=$2 sb="${WORK}/down_$2"
     rm -rf "${sb}"; mkdir -p "${sb}/avtp_network"
-    cp "${src}" "${sb}/2_down_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"
-    ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" FAKE_PY="${FAKE_PY}" \
+    cp "${src}" "${sb}/2_down_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"; : > "${sb}/sleep.log"
+    ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" SLEEP_LOG="${sb}/sleep.log" FAKE_PY="${FAKE_PY}" \
         timeout 30 bash 2_down_environment.sh < /dev/null > "${sb}/saida.txt" 2>&1 )
     echo "rc=$?" >> "${sb}/saida.txt"
     cp "${sb}/saida.txt" "${EVID}/down_${tag}_terminal.txt"
     cp "${sb}/sudo.log" "${EVID}/down_${tag}_sudo.txt"
+    cp "${sb}/sleep.log" "${EVID}/down_${tag}_sleep.txt"
 }
 sb_down() { echo "${WORK}/down_$1"; }
 
@@ -167,6 +173,23 @@ chk_down_veth() { # apaga o veth-s DEPOIS do teardown
 chk_down_sudo_kill() { # os 3 processos Python são mortos via sudo, e a espera usa sudo kill -0
     local log; log="$(sb_down "$1")/sudo.log"
     [[ $(grep -cx "sudo kill ${FAKE_PID}" "${log}") -ge 3 ]] && grep -qx "sudo kill -0 ${FAKE_PID}" "${log}"
+}
+# Espera de 10 s de verdade antes do kill -9 do cliente. O stub do kill -0 diz
+# sempre "vivo", então a descida espera o tempo todo: 50 esperas de 0,2 s
+# = 51 'sudo kill -0' antes do 'sudo kill -9' (a última verificação dispara o -9).
+# Também soma as durações pedidas ao sleep entre eles: tem que dar 10,0 s.
+ESPERA_KILL0=51
+ESPERA_TOTAL="10.0"
+chk_down_espera() {
+    local sb log n9 n0 total
+    sb=$(sb_down "$1"); log="${sb}/sudo.log"
+    n9=$(grep -nx "sudo kill -9 ${FAKE_PID}" "${log}" | head -1 | cut -d: -f1)
+    if [[ -z "${n9}" ]]; then echo "sem 'sudo kill -9'" > "${EVID}/down_$1_espera.txt"; return 1; fi
+    n0=$(head -n "${n9}" "${log}" | grep -cx "sudo kill -0 ${FAKE_PID}")
+    total=$(LC_ALL=C awk '{s += $1} END {printf "%.1f", s}' "${sb}/sleep.log")
+    echo "'sudo kill -0' antes do 'sudo kill -9': ${n0} (esperado ${ESPERA_KILL0}); espera total: ${total} s (esperado ${ESPERA_TOTAL})" \
+        > "${EVID}/down_$1_espera.txt"
+    [[ ${n0} -eq ${ESPERA_KILL0} && "${total}" == "${ESPERA_TOTAL}" ]]
 }
 chk_pytest_vcm() { # teste do shutdown do barramento contra um vehicle_controls_module.py
     VCM_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_vehicle_controls_shutdown.py -v \
@@ -228,6 +251,14 @@ esperar "descida apaga o veth-s depois do teardown" chk_down_veth novo
 negativo "veth-s apagado na descida" chk_down_veth antigo
 esperar "descida mata os módulos com sudo kill (e espera com sudo kill -0)" chk_down_sudo_kill novo
 negativo "sudo kill na descida" chk_down_sudo_kill antigo
+esperar "descida espera 10 s pelo cliente antes do kill -9 ($(chk_down_espera novo; cat "${EVID}/down_novo_espera.txt"))" chk_down_espera novo
+# Negativo da espera: a versão logo antes da correção do laço (já com sudo kill -0,
+# mas 10 × 0,2 s = 2 s). Antes do commit existir, essa versão é o HEAD.
+ESPERA_REF="$(git log --format=%H -1 --grep='fix: descida espera 10 s')"
+ESPERA_REF="${ESPERA_REF:+${ESPERA_REF}^}"; ESPERA_REF="${ESPERA_REF:-HEAD}"
+git show "${ESPERA_REF}:2_down_environment.sh" > "${WORK}/2_down_laco_2s.sh"
+run_down "${WORK}/2_down_laco_2s.sh" laco_2s
+negativo "espera de 10 s contra $(git log --format=%h -1 "${ESPERA_REF}") ($(chk_down_espera laco_2s; cat "${EVID}/down_laco_2s_espera.txt"))" chk_down_espera laco_2s
 
 echo; echo "== 7. .gitignore"
 esperar "logs/ é ignorado (git check-ignore logs/x.log)" git check-ignore -q logs/x.log

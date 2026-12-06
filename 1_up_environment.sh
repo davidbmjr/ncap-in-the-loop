@@ -91,6 +91,9 @@ echo "Starting CARLA simulator..."
 ./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound 2>/dev/null &
 
 echo "Setting up AVTP virtual network..."
+# Remove a ponta veth-s que tiver sobrado de uma sessão interrompida
+# (senão o setup.sh falha com "RTNETLINK answers: File exists").
+sudo ip link delete veth-s 2>/dev/null || true
 sudo bash "${AVTP_DIR}/setup.sh" --capture
 
 # 3. Mover a ponta veth-s para o Host (permite ao CARLA rodar no Host com acesso ao AVTP L2)
@@ -112,7 +115,7 @@ sudo ip link set up "${VCAN_INTERFACE}" 2>/dev/null || true
 # Frames sent on vcan1 are forwarded to vcan0 and marked 'R' (received) by candump,
 # while frames sent directly on vcan0 are marked 'T' (transmitted).
 echo "Setting up attacker CAN bus and can-gw bridge..."
-sudo ip link add dev vcan1 type vcan
+sudo ip link add dev vcan1 type vcan 2>/dev/null || true
 sudo ip link set up vcan1
 sudo cangw -A -s vcan1 -d "${VCAN_INTERFACE}" -e 2>/dev/null || true
 sudo cangw -A -s "${VCAN_INTERFACE}" -d vcan1 -e 2>/dev/null || true

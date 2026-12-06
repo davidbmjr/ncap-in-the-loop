@@ -29,11 +29,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AVTP_DIR="${SCRIPT_DIR}/avtp_network"
 VCAN_INTERFACE="${VCAN_INTERFACE:-vcan0}"
 
+# Os módulos Python e o receiver sobem com sudo e rodam como root: o kill do
+# usuário receberia EPERM (e o kill -0 do laço de espera falharia na hora).
+# Por isso usam sudo kill. O servidor do CARLA roda como o usuário.
+
 # Stop vehicle controls module
 echo "Stopping vehicle controls module..."
 VEHICLE_CONTROLS_PID=$(pgrep -d ' ' -f "vehicle_controls_module.py")
 if [ -n "$VEHICLE_CONTROLS_PID" ]; then
-    kill $VEHICLE_CONTROLS_PID
+    sudo kill $VEHICLE_CONTROLS_PID
     echo "vehicle_controls_module (PID $VEHICLE_CONTROLS_PID) stopped."
 else
     echo "vehicle_controls_module process not found."
@@ -44,14 +48,14 @@ fi
 echo "Stopping CARLA client module..."
 CARLA_CLIENT_PID=$(pgrep -d ' ' -f "CARLA_client_module.py")
 if [ -n "$CARLA_CLIENT_PID" ]; then
-    kill $CARLA_CLIENT_PID
+    sudo kill $CARLA_CLIENT_PID
     echo "Waiting for CARLA_client_module (PID $CARLA_CLIENT_PID) to exit..."
     TIMEOUT=10
     ELAPSED=0
-    while kill -0 $CARLA_CLIENT_PID 2>/dev/null; do
+    while sudo kill -0 $CARLA_CLIENT_PID 2>/dev/null; do
         if [ $ELAPSED -ge $TIMEOUT ]; then
             echo "Timed out waiting; force-killing CARLA_client_module."
-            kill -9 $CARLA_CLIENT_PID 2>/dev/null
+            sudo kill -9 $CARLA_CLIENT_PID 2>/dev/null
             break
         fi
         sleep 0.2
@@ -67,7 +71,7 @@ fi
 echo "Stopping AVTP receiver..."
 RECEIVER_PID=$(pgrep -d ' ' -f "receiver.py")
 if [ -n "$RECEIVER_PID" ]; then
-    kill $RECEIVER_PID 2>/dev/null || true
+    sudo kill $RECEIVER_PID 2>/dev/null || true
     echo "AVTP receiver (PID $RECEIVER_PID) stopped."
 else
     echo "AVTP receiver process not found."
@@ -107,5 +111,8 @@ else
     sudo ip netns delete receiver 2>/dev/null || true
     sudo ip netns delete switch 2>/dev/null || true
 fi
+# O 1_up move o veth-s para o namespace do host; apagar os namespaces não o
+# remove. Apagar o veth-s remove também o par (veth-s-sw).
+sudo ip link delete veth-s 2>/dev/null || true
 
 echo "Environment is down!"

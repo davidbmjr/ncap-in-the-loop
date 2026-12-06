@@ -13,6 +13,8 @@ try:
         K_EQUALS,
         K_ESCAPE,
         K_F1,
+        K_F2,
+        K_F3,
         K_LEFT,
         K_MINUS,
         K_RIGHT,
@@ -84,6 +86,10 @@ class KeyboardControl(object):
                         world.restart()
                 elif event.key == K_F1:
                     world.hud.toggle_info()
+                elif event.key == K_F2:
+                    world.show_can = not getattr(world, "show_can", True)
+                elif event.key == K_F3:
+                    world.show_pip = not getattr(world, "show_pip", True)
                 elif event.key == K_v and pygame.key.get_mods() & KMOD_SHIFT:
                     world.next_map_layer(reverse=True)
                 elif event.key == K_v:

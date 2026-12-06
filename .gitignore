@@ -197,3 +197,9 @@ ROADMAP.md
 validacao/*.md
 validacao/evidencias/
 ncap/dbc/ARS40X_CAN_Database*.dbc
+
+# fora do versionamento por enquanto
+logs/
+*.md
+validacao/evidencias/
+ncap/dbc/ARS40X_CAN_Database*.dbc

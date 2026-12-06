@@ -33,7 +33,7 @@ Options:
 
 Environment variables:
   CARLA_FOLDER_NAME     Directory where CARLA is installed (default: carla-0-9-15)
-  CONDA_ENV_NAME        Conda environment to use (default: n4s_env)
+  CONDA_ENV_NAME        Conda environment that must be active (default: n4s_env)
   DBC_PATH              DBC file path, overridden by --dbc if provided
   VCAN_INTERFACE        Virtual CAN interface name, overridden by --vcan if provided (default: vcan0)
   MAP                   CARLA map name, overridden by --map if provided
@@ -52,21 +52,19 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Exporta o diretório do projeto para o PYTHONPATH (preservado pelo sudo -E)---- para evitar problemas com importaco de modulos
+# Exporta o diretório do projeto para o PYTHONPATH (preservado pelo sudo via SUDO_ENV) para evitar problemas com importação de módulos
 export PYTHONPATH="${SCRIPT_DIR}:${PYTHONPATH:-}"
 
-# Resolve Conda Python binary dynamically (no hardcoded user paths)
-if [[ -n "${CONDA_PREFIX}" && "${CONDA_DEFAULT_ENV}" == "${CONDA_ENV_NAME}" ]]; then
-    PYTHON_EXEC="${CONDA_PREFIX}/bin/python"
-else
-    # Fallback search via conda environment list
-    PYTHON_EXEC=$(conda env list 2>/dev/null | grep -E "^${CONDA_ENV_NAME}[[:space:]]" | awk '{print $NF"/bin/python"}')
-fi
+# O Ubuntu 26.04 usa o sudo-rs, que ignora o -E: preserva só as variáveis necessárias.
+SUDO_ENV="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR"
 
-# Fallback to system python if Conda is not active or environment not found
-if [[ -z "${PYTHON_EXEC}" || ! -f "${PYTHON_EXEC}" ]]; then
-    PYTHON_EXEC=$(which python)
+# Exige o ambiente conda ativo: o python do sistema (3.14) não tem o pacote carla 0.9.15.
+if [[ "${CONDA_DEFAULT_ENV:-}" != "${CONDA_ENV_NAME}" || ! -x "${CONDA_PREFIX:-}/bin/python" ]]; then
+    echo "ERRO: o ambiente conda '${CONDA_ENV_NAME}' não está ativo (ativo: '${CONDA_DEFAULT_ENV:-nenhum}')." >&2
+    echo "      Rode: conda activate ${CONDA_ENV_NAME}  e execute este script de novo." >&2
+    exit 1
 fi
+PYTHON_EXEC="${CONDA_PREFIX}/bin/python"
 
 echo "Using Python binary: ${PYTHON_EXEC}"
 
@@ -132,7 +130,7 @@ if [[ -n "${MAP}" ]]; then
     CLIENT_ARGS+=(--map "${MAP}")
 fi
 
-# Executar os módulos Python no Host com sudo -E (Acesso a vcan0 + veth-s Socket RAW + localhost)
+# Executar os módulos Python no Host com sudo ${SUDO_ENV} (Acesso a vcan0 + veth-s Socket RAW + localhost)
 echo ""
 echo "======================================================================"
 echo " INFRAESTRUTURA DE REDE E CARLA PRONTOS!"
@@ -141,16 +139,16 @@ echo ""
 echo "   xhost +local:sudo "
 echo ""
 echo ""
-echo "   sudo -E DISPLAY=\$DISPLAY PYTHONPATH=. ip netns exec receiver \"\$CONDA_PREFIX/bin/python\" avtp_network/receiver.py -i veth-r -o ."
+echo "   PYTHONPATH=. sudo ${SUDO_ENV} ip netns exec receiver \"\$CONDA_PREFIX/bin/python\" avtp_network/receiver.py -i veth-r -o ."
 echo ""
 echo "======================================================================"
 read -p "Pressione [ENTER] AQUI após iniciar o receiver para subir os clientes do CARLA..."
 
 # Executar os módulos Python no Host
 echo "Starting CARLA client module..."
-sudo -E "${PYTHON_EXEC}" "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" &
+sudo ${SUDO_ENV} "${PYTHON_EXEC}" "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" &
 
 echo "Starting vehicle controls module..."
-sudo "${PYTHON_EXEC}" "${SCRIPT_DIR}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${VCAN_INTERFACE}" &
+sudo ${SUDO_ENV} "${PYTHON_EXEC}" "${SCRIPT_DIR}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${VCAN_INTERFACE}" &
 
 echo "Environment is completely up!"

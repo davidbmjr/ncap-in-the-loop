@@ -184,22 +184,12 @@ _out (copy)/
 candump*
 *.pcap
 
-output_stream*# documentação de trabalho (versionar no final)
-CLAUDE.md
-ROADMAP.md
-validacao/*.md
-validacao/evidencias/
+output_stream*
 
-# fora do versionamento por enquanto
-logs/
-CLAUDE.md
-ROADMAP.md
-validacao/*.md
-validacao/evidencias/
-ncap/dbc/ARS40X_CAN_Database*.dbc
-
-# fora do versionamento por enquanto
-logs/
+# documentação de trabalho (versionar no final)
 *.md
 validacao/evidencias/
+
+# fora do versionamento por enquanto
+logs/
 ncap/dbc/ARS40X_CAN_Database*.dbc

@@ -1,0 +1,248 @@
+#!/bin/bash
+# =============================================================================
+# validacao/etapa-0.sh — verificações da Etapa 0 que não precisam de sudo.
+#
+# Os scripts de subida/descida rodam numa pasta temporária (sandbox), com
+# stubs no PATH:
+#   sudo   registra os argumentos e só executa o python falso;
+#   sleep  retorna na hora;
+#   pgrep  devolve um PID impossível (99999999), nunca o do CARLA.
+# Nada de verdade sobe, desce ou morre: nem o servidor do CARLA, nem o vcan.
+#
+# Cada verificação positiva tem a negativa: a mesma verificação roda contra
+# a versão anterior à etapa e TEM que falhar.
+#
+# Uso:   conda activate n4s_env && bash validacao/etapa-0.sh
+# Saída: validacao/evidencias/etapa-0/  (código de saída != 0 se algo falhar)
+# =============================================================================
+set -u
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+EVID="${REPO}/validacao/evidencias/etapa-0"
+mkdir -p "${EVID}"
+cd "${REPO}" || exit 2
+
+PRESERVE="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR"
+FAKE_PID=99999999   # acima do pid_max do Linux (4194304): nunca é um processo real
+
+WORK="$(mktemp -d)"
+trap 'exec 7>&- 2>/dev/null; rm -rf "${WORK}"' EXIT
+
+FALHAS=0
+exec > >(tee "${EVID}/resumo.txt") 2>&1
+
+ok()    { echo "[OK]    $*"; }
+falha() { echo "[FALHA] $*"; FALHAS=$((FALHAS + 1)); }
+# esperar NOME comando...: a verificação tem que passar
+esperar() { local nome=$1; shift; if "$@"; then ok "${nome}"; else falha "${nome}"; fi; }
+# negativo NOME comando...: a verificação tem que FALHAR no caso errado
+# (código anterior à etapa, ou stdin que nunca fecha no caso do read -p)
+negativo() {
+    local nome=$1; shift
+    if "$@"; then falha "negativo: '${nome}' passou no caso errado (a verificação não detecta o erro)"
+    else ok "negativo: '${nome}' falha no caso errado, como esperado"; fi
+}
+
+echo "== Etapa 0: $(date -Iseconds) | branch $(git rev-parse --abbrev-ref HEAD) @ $(git rev-parse --short HEAD)"
+
+# --- Python do n4s_env -------------------------------------------------------
+PY="${PYTHON:-${CONDA_PREFIX:-}/bin/python}"
+if [[ ! -x "${PY}" ]]; then
+    echo "[FALHA] python do conda não encontrado. Rode: conda activate n4s_env (ou PYTHON=/caminho/python)"
+    exit 2
+fi
+echo "Python: ${PY} ($("${PY}" --version 2>&1))"
+
+# --- Versão de referência para os testes negativos (antes da Etapa 0) -------
+BASE_REF="${BASE_REF:-$(git log --format=%H -1 --grep="Merge branch 'feat/ocultar-paineis' into develop")}"
+if [[ -z "${BASE_REF}" ]]; then echo "[FALHA] commit de referência não encontrado"; exit 2; fi
+echo "Referência antiga (negativos): $(git log --format='%h %s' -1 "${BASE_REF}")"
+OLD="${WORK}/antigo"; mkdir -p "${OLD}"
+for f in 1_up_environment.sh 2_down_environment.sh vehicle_controls_module.py; do
+    git show "${BASE_REF}:${f}" > "${OLD}/${f}"
+done
+
+# --- Stubs --------------------------------------------------------------------
+STUBS="${WORK}/bin"; mkdir -p "${STUBS}" "${WORK}/conda/bin"
+FAKE_PY="${WORK}/conda/bin/python"
+cat > "${FAKE_PY}" <<'EOF'
+#!/bin/bash
+# python falso: imita o log da câmera, uma linha por quadro
+echo "  [TX MPEG-TS] Frame     1  (python falso) args: $*"
+echo "stderr do python falso" >&2
+EOF
+cat > "${STUBS}/sudo" <<'EOF'
+#!/bin/bash
+echo "sudo $*" >> "${STUB_LOG}"
+args=("$@")
+while [[ ${#args[@]} -gt 0 && "${args[0]}" == -* ]]; do args=("${args[@]:1}"); done
+if [[ ${#args[@]} -gt 0 && "${args[0]}" == "${FAKE_PY}" ]]; then exec "${args[@]}"; fi
+exit 0
+EOF
+printf '#!/bin/bash\nexit 0\n' > "${STUBS}/sleep"
+cat > "${STUBS}/pgrep" <<EOF
+#!/bin/bash
+case "\$*" in *CarlaUE4*) exit 1 ;; *) echo ${FAKE_PID} ;; esac
+EOF
+chmod +x "${FAKE_PY}" "${STUBS}"/*
+
+# run_up ARQUIVO TAG [VAR=valor ...] — roda uma cópia do 1_up no sandbox
+run_up() {
+    local src=$1 tag=$2; shift 2
+    local sb="${WORK}/up_${tag}"
+    rm -rf "${sb}"; mkdir -p "${sb}/avtp_network"
+    cp "${src}" "${sb}/1_up_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"
+    ( cd "${sb}" && env -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u AVTP_CAPTURE \
+        PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" FAKE_PY="${FAKE_PY}" \
+        CARLA_FOLDER_NAME=nao_existe VK_ICD_FILENAMES=stub "$@" \
+        timeout "${UP_TIMEOUT:-30}" bash 1_up_environment.sh < "${UP_STDIN:-/dev/null}" > "${sb}/saida.txt" 2>&1 )
+    echo $? > "${sb}/rc"
+    # os módulos sobem em segundo plano: espera o python falso escrever os logs
+    for _ in $(seq 30); do
+        [[ -s "${sb}/logs/carla_client.log" && -s "${sb}/logs/vehicle_controls.log" ]] && break
+        sleep 0.1
+    done
+    cp "${sb}/saida.txt" "${EVID}/up_${tag}_terminal.txt"
+    cp "${sb}/sudo.log" "${EVID}/up_${tag}_sudo.txt"
+    echo "rc=$(cat "${sb}/rc")" >> "${EVID}/up_${tag}_terminal.txt"
+}
+sb_up() { echo "${WORK}/up_$1"; }
+
+# run_down ARQUIVO TAG — roda uma cópia do 2_down no sandbox
+run_down() {
+    local src=$1 tag=$2 sb="${WORK}/down_$2"
+    rm -rf "${sb}"; mkdir -p "${sb}/avtp_network"
+    cp "${src}" "${sb}/2_down_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"
+    ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" FAKE_PY="${FAKE_PY}" \
+        timeout 30 bash 2_down_environment.sh < /dev/null > "${sb}/saida.txt" 2>&1 )
+    echo "rc=$?" >> "${sb}/saida.txt"
+    cp "${sb}/saida.txt" "${EVID}/down_${tag}_terminal.txt"
+    cp "${sb}/sudo.log" "${EVID}/down_${tag}_sudo.txt"
+}
+sb_down() { echo "${WORK}/down_$1"; }
+
+# --- Verificações (cada uma devolve 0 = passou) ---------------------------------
+chk_sudo_e() {   # nenhuma linha com "sudo -E" fora de comentário
+    local f linhas=""
+    for f in "$@"; do linhas+="$(grep -Hn 'sudo -E' "${f}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"; done
+    echo "${linhas}" > "${WORK}/sudo_e.txt"
+    [[ -z "${linhas}" ]]
+}
+chk_guard() {    # sem conda: sai != 0, explica, e não chega a chamar sudo
+    local sb; sb=$(sb_up "$1"); local rc; rc=$(cat "${sb}/rc")
+    [[ ${rc} -ne 0 && ${rc} -ne 124 ]] && grep -q "conda activate n4s_env" "${sb}/saida.txt" && [[ ! -s "${sb}/sudo.log" ]]
+}
+chk_logs() {     # saída dos módulos em logs/, e não no terminal
+    local sb; sb=$(sb_up "$1")
+    grep -q "TX MPEG-TS" "${sb}/logs/carla_client.log" 2>/dev/null \
+        && grep -q "CARLA_client_module.py" "${sb}/logs/carla_client.log" \
+        && grep -q "vehicle_controls_module.py" "${sb}/logs/vehicle_controls.log" 2>/dev/null \
+        && grep -q "stderr do python falso" "${sb}/logs/vehicle_controls.log" \
+        && ! grep -q "TX MPEG-TS" "${sb}/saida.txt"
+}
+chk_preserve() { # os dois módulos e a instrução do receiver usam --preserve-env
+    local sb; sb=$(sb_up "$1")
+    grep "CARLA_client_module.py" "${sb}/sudo.log" | grep -qF -- "sudo ${PRESERVE} " \
+        && grep "vehicle_controls_module.py" "${sb}/sudo.log" | grep -qF -- "sudo ${PRESERVE} " \
+        && grep "receiver.py" "${sb}/saida.txt" | grep -qF -- "sudo ${PRESERVE} ip netns exec receiver"
+}
+chk_read() {     # o read -p não trava com stdin fechado: termina e chega ao fim
+    local sb; sb=$(sb_up "$1"); local rc; rc=$(cat "${sb}/rc")
+    [[ ${rc} -ne 124 ]] && grep -q "Environment is completely up!" "${sb}/saida.txt"
+}
+chk_capture_off() { grep -Eq 'avtp_network/setup\.sh$' "$(sb_up "$1")/sudo.log" && ! grep -q 'setup\.sh --capture' "$(sb_up "$1")/sudo.log"; }
+chk_capture_on()  { grep -Eq 'avtp_network/setup\.sh --capture$' "$(sb_up "$1")/sudo.log"; }
+chk_veth_up() {  # apaga o veth-s que sobrou ANTES do setup.sh
+    local log; log="$(sb_up "$1")/sudo.log"
+    local a b; a=$(grep -n 'ip link delete veth-s' "${log}" | head -1 | cut -d: -f1)
+    b=$(grep -n 'avtp_network/setup\.sh' "${log}" | head -1 | cut -d: -f1)
+    [[ -n "${a}" && -n "${b}" && ${a} -lt ${b} ]]
+}
+chk_down_veth() { # apaga o veth-s DEPOIS do teardown
+    local log; log="$(sb_down "$1")/sudo.log"
+    local a b; a=$(grep -n 'setup\.sh --teardown' "${log}" | head -1 | cut -d: -f1)
+    b=$(grep -n 'ip link delete veth-s' "${log}" | tail -1 | cut -d: -f1)
+    [[ -n "${a}" && -n "${b}" && ${b} -gt ${a} ]]
+}
+chk_down_sudo_kill() { # os 3 processos Python são mortos via sudo, e a espera usa sudo kill -0
+    local log; log="$(sb_down "$1")/sudo.log"
+    [[ $(grep -cx "sudo kill ${FAKE_PID}" "${log}") -ge 3 ]] && grep -qx "sudo kill -0 ${FAKE_PID}" "${log}"
+}
+chk_pytest_vcm() { # teste do shutdown do barramento contra um vehicle_controls_module.py
+    VCM_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_vehicle_controls_shutdown.py -v \
+        > "${EVID}/pytest_shutdown_$2.txt" 2>&1
+}
+
+# =============================================================================
+echo; echo "== 1. pytest tests/"
+"${PY}" -B -m pytest -p no:cacheprovider tests/ -v > "${EVID}/pytest.txt" 2>&1
+rc=$?; tail -1 "${EVID}/pytest.txt"
+esperar "pytest tests/ passa" test ${rc} -eq 0
+esperar "teste do shutdown do CAN passa no código novo" chk_pytest_vcm "${REPO}/vehicle_controls_module.py" novo
+negativo "teste do shutdown do CAN" chk_pytest_vcm "${OLD}/vehicle_controls_module.py" antigo
+
+echo; echo "== 2. sintaxe dos scripts (bash -n)"
+for f in 0_install_dependencies.sh 1_up_environment.sh 2_down_environment.sh validacao/etapa-0.sh; do
+    esperar "bash -n ${f}" bash -n "${f}"
+done
+
+echo; echo "== 3. grep 'sudo -E' só em comentários"
+grep -n "sudo -E" ./*.sh > "${EVID}/grep_sudo_E.txt"; echo "(saída bruta: grep_sudo_E.txt)"
+esperar "sem 'sudo -E' fora de comentários em *.sh" chk_sudo_e ./*.sh
+negativo "sem 'sudo -E' fora de comentários" chk_sudo_e "${OLD}/1_up_environment.sh"
+
+echo; echo "== 4. subida sem o conda ativo"
+run_up 1_up_environment.sh sem_conda
+run_up 1_up_environment.sh conda_base CONDA_DEFAULT_ENV=base CONDA_PREFIX="${WORK}/conda"
+esperar "sem conda: para com mensagem e sem chamar sudo" chk_guard sem_conda
+esperar "conda 'base' ativo: para com mensagem e sem chamar sudo" chk_guard conda_base
+run_up "${OLD}/1_up_environment.sh" antigo_sem_conda
+negativo "proteção do conda" chk_guard antigo_sem_conda
+
+echo; echo "== 5/8/9. subida com conda (python falso)"
+run_up 1_up_environment.sh com_conda CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda"
+run_up 1_up_environment.sh captura CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda" AVTP_CAPTURE=1
+run_up "${OLD}/1_up_environment.sh" antigo_com_conda CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda"
+cp "$(sb_up com_conda)/logs/carla_client.log" "${EVID}/up_com_conda_carla_client.log" 2>/dev/null
+cp "$(sb_up com_conda)/logs/vehicle_controls.log" "${EVID}/up_com_conda_vehicle_controls.log" 2>/dev/null
+esperar "logs dos módulos em logs/ e terminal sem [TX MPEG-TS]" chk_logs com_conda
+negativo "logs em logs/" chk_logs antigo_com_conda
+esperar "módulos e receiver com sudo ${PRESERVE}" chk_preserve com_conda
+negativo "sudo --preserve-env" chk_preserve antigo_com_conda
+esperar "veth-s antigo apagado antes do setup.sh" chk_veth_up com_conda
+negativo "veth-s apagado antes do setup.sh" chk_veth_up antigo_com_conda
+esperar "captura AVTP desligada por padrão (setup.sh sem --capture)" chk_capture_off com_conda
+esperar "AVTP_CAPTURE=1 liga a captura (setup.sh --capture)" chk_capture_on captura
+negativo "captura desligada por padrão" chk_capture_off antigo_com_conda
+esperar "read -p com stdin de /dev/null não trava (rc=$(cat "$(sb_up com_conda)/rc"), chega ao fim)" chk_read com_conda
+# negativo do read: com stdin que nunca fecha, o read trava e o timeout (124) pega
+mkfifo "${WORK}/fifo"; exec 7<> "${WORK}/fifo"
+UP_STDIN="${WORK}/fifo" UP_TIMEOUT=5 run_up 1_up_environment.sh stdin_preso CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda"
+exec 7>&-
+negativo "read -p não trava (stdin que nunca fecha, rc=$(cat "$(sb_up stdin_preso)/rc"))" chk_read stdin_preso
+
+echo; echo "== 6. descida"
+run_down 2_down_environment.sh novo
+run_down "${OLD}/2_down_environment.sh" antigo
+esperar "descida apaga o veth-s depois do teardown" chk_down_veth novo
+negativo "veth-s apagado na descida" chk_down_veth antigo
+esperar "descida mata os módulos com sudo kill (e espera com sudo kill -0)" chk_down_sudo_kill novo
+negativo "sudo kill na descida" chk_down_sudo_kill antigo
+
+echo; echo "== 7. .gitignore"
+esperar "logs/ é ignorado (git check-ignore logs/x.log)" git check-ignore -q logs/x.log
+GI_REF="$(git log --format=%H -1 --grep='chore: corrige .gitignore')"
+if [[ -n "${GI_REF}" ]]; then
+    git show "${GI_REF}^:.gitignore" > "${WORK}/gitignore_antes"
+    git ls-files --others --ignored --directory --exclude-from="${WORK}/gitignore_antes" > "${EVID}/gitignore_ignorados_antes.txt"
+    git ls-files --others --ignored --directory --exclude-from=.gitignore > "${EVID}/gitignore_ignorados_depois.txt"
+    esperar "o .gitignore corrigido ignora os mesmos arquivos que o anterior ($(git log --format=%h -1 "${GI_REF}")^)" \
+        cmp -s "${EVID}/gitignore_ignorados_antes.txt" "${EVID}/gitignore_ignorados_depois.txt"
+else
+    falha "commit 'chore: corrige .gitignore' não encontrado"
+fi
+
+echo
+if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/etapa-0/)"
+else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/etapa-0/)"; fi
+exit $(( FALHAS > 0 ? 1 : 0 ))

@@ -361,37 +361,44 @@ def keyboard_parser_loop(dbc_path="data/carla.dbc", vcan_channel=None):
     # Flush the initial drawing to screen before any potentially-blocking CAN init
     pygame.display.flip()
 
-    can_net = can_network.CAN_Network(dbc_path=dbc_path, channel=vcan_channel)
-    controller = KeyboardSenderControl(can_net)
-    scheduled = [f"{name}({int(iv[0] * 1000)}ms)" for name, iv in sorted(controller._msg_timers.items())]
-    print(f"[CAN] DBC loaded: {dbc_path}")
-    print(f"[CAN] Periodic messages scheduled: {' '.join(scheduled)}")
-    clock = pygame.time.Clock()
-    running = True
+    can_net = None
+    try:
+        can_net = can_network.CAN_Network(dbc_path=dbc_path, channel=vcan_channel)
+        controller = KeyboardSenderControl(can_net)
+        scheduled = [f"{name}({int(iv[0] * 1000)}ms)" for name, iv in sorted(controller._msg_timers.items())]
+        print(f"[CAN] DBC loaded: {dbc_path}")
+        print(f"[CAN] Periodic messages scheduled: {' '.join(scheduled)}")
+        clock = pygame.time.Clock()
+        running = True
 
-    while running:
-        clock.tick_busy_loop(60)
-        if controller.parse_events(clock, can_net):
-            running = False
-            break
+        while running:
+            clock.tick_busy_loop(60)
+            if controller.parse_events(clock, can_net):
+                running = False
+                break
 
-        # Redraw keys to reflect current pressed state
-        for key_code, label, note, rect_frac in keys:
-            x_frac, y_frac, w_frac, h_frac = rect_frac
-            x = int(x_frac * WIDTH)
-            y = int(y_frac * HEIGHT)
-            w = int(w_frac * WIDTH)
-            h = int(h_frac * HEIGHT)
-            pressed_state[key_code] = pygame.key.get_pressed()[key_code]
-            color = GREEN if pressed_state[key_code] else GRAY
-            pygame.draw.rect(screen, color, (x, y, w, h), border_radius=8)
-            label_surf = font.render(label, True, BLACK)
-            label_rect = label_surf.get_rect(center=(x + w / 2, y + h / 2))
-            screen.blit(label_surf, label_rect)
+            # Redraw keys to reflect current pressed state
+            for key_code, label, note, rect_frac in keys:
+                x_frac, y_frac, w_frac, h_frac = rect_frac
+                x = int(x_frac * WIDTH)
+                y = int(y_frac * HEIGHT)
+                w = int(w_frac * WIDTH)
+                h = int(h_frac * HEIGHT)
+                pressed_state[key_code] = pygame.key.get_pressed()[key_code]
+                color = GREEN if pressed_state[key_code] else GRAY
+                pygame.draw.rect(screen, color, (x, y, w, h), border_radius=8)
+                label_surf = font.render(label, True, BLACK)
+                label_rect = label_surf.get_rect(center=(x + w / 2, y + h / 2))
+                screen.blit(label_surf, label_rect)
 
-        pygame.display.flip()
+            pygame.display.flip()
+    finally:
+        # Fecha o barramento em qualquer saída (ESC, SIGTERM do 2_down, erro),
+        # evitando o aviso "SocketcanBus was not properly shut down".
+        if can_net is not None:
+            can_net.bus.shutdown()
+        pygame.quit()
 
-    pygame.quit()
     sys.exit(0)
 
 

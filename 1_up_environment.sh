@@ -22,6 +22,7 @@ What this script does:
   4. Waits 5 seconds for CARLA to initialise
   5. Starts the CARLA client module (spawns the vehicle and sensors)
   6. Starts the vehicle controls module (translates vehicle state into CAN frames)
+  The output of both modules goes to logs/carla_client.log and logs/vehicle_controls.log
 
 Options:
   -h, --help      Show this help message and exit
@@ -144,11 +145,19 @@ echo ""
 echo "======================================================================"
 read -p "Pressione [ENTER] AQUI após iniciar o receiver para subir os clientes do CARLA..."
 
-# Executar os módulos Python no Host
-echo "Starting CARLA client module..."
-sudo ${SUDO_ENV} "${PYTHON_EXEC}" "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" &
+# Executar os módulos Python no Host.
+# A saída de cada módulo vai para logs/ (o log da câmera imprime uma linha por quadro);
+# -u deixa o python sem buffer, para o log aparecer na hora.
+LOG_DIR="${SCRIPT_DIR}/logs"
+mkdir -p "${LOG_DIR}"
 
-echo "Starting vehicle controls module..."
-sudo ${SUDO_ENV} "${PYTHON_EXEC}" "${SCRIPT_DIR}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${VCAN_INTERFACE}" &
+echo "Starting CARLA client module... (log: logs/carla_client.log)"
+sudo ${SUDO_ENV} "${PYTHON_EXEC}" -u "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" \
+    > "${LOG_DIR}/carla_client.log" 2>&1 &
+
+echo "Starting vehicle controls module... (log: logs/vehicle_controls.log)"
+sudo ${SUDO_ENV} "${PYTHON_EXEC}" -u "${SCRIPT_DIR}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${VCAN_INTERFACE}" \
+    > "${LOG_DIR}/vehicle_controls.log" 2>&1 &
 
 echo "Environment is completely up!"
+echo "Para acompanhar os módulos: tail -f logs/carla_client.log logs/vehicle_controls.log"

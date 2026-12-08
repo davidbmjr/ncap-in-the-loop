@@ -211,10 +211,14 @@ exit 0
 STUB
 cat > "${STUBS}/ip" <<'STUB'
 #!/bin/bash
-# ip falso: "link show dev X" acha X se estiver em FAKE_LINKS; "netns list" lista FAKE_NETNS
+# ip falso: "link show dev X" acha X se estiver em FAKE_LINKS ("X" = UP, "X:down" = DOWN);
+# "netns list" lista FAKE_NETNS
 case "$1 $2" in
     "link show") dev="${@: -1}"
-        [[ " ${FAKE_LINKS:-} " == *" ${dev} "* ]] && { echo "9: ${dev}: <NOARP,UP,LOWER_UP>"; exit 0; }
+        for item in ${FAKE_LINKS:-}; do
+            [[ "${item}" == "${dev}" ]] && { echo "9: ${dev}: <NOARP,UP,LOWER_UP> mtu 72 state UNKNOWN"; exit 0; }
+            [[ "${item}" == "${dev}:down" ]] && { echo "9: ${dev}: <NOARP> mtu 72 state DOWN"; exit 0; }
+        done
         echo "Device \"${dev}\" does not exist." >&2; exit 1 ;;
     "netns list") for n in ${FAKE_NETNS:-}; do echo "${n} (id: 0)"; done; exit 0 ;;
 esac
@@ -292,7 +296,7 @@ roda_ncap() {
     local sb="${WORK}/ncap_${tag}"
     sb_seguro "${sb}" || { echo "[aviso] sandbox inválido: ${sb}"; return 1; }
     rm -rf "${sb}"; mkdir -p "${sb}/ncap" "${sb}/carla_falso"
-    cp ncap/lib_ambiente.sh "${sb}/ncap/"; cp "${src}" "${sb}/ncap/${nome}"
+    cp "${LIB_SRC:-ncap/lib_ambiente.sh}" "${sb}/ncap/lib_ambiente.sh"; cp "${src}" "${sb}/ncap/${nome}"
     cp "${WORK}/CarlaUE4_falso.sh" "${sb}/carla_falso/CarlaUE4.sh"
     : > "${sb}/sudo.log"; [[ -f "${sb}/proc_table.txt" ]] || : > "${sb}/proc_table.txt"
     ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" PROC_TABLE="${PROC_TABLE:-${sb}/proc_table.txt}" \
@@ -334,11 +338,13 @@ esperar "up_ncap no ambiente limpo: rc=$(rc_de up_limpo), só vcan0/vcan2 no sud
 esperar "up_ncap não mexe em vcan1, cangw, AVTP (setup.sh/netns/veth)" \
     bash -c '! grep -Eq "vcan1|cangw|setup\.sh|netns|veth" "$1"' _ "$(sb_ncap up_limpo)/sudo.log"
 
-# chk_recusa TAG ITEM: rc 1, mensagem com o ITEM, nenhum sudo, nenhum servidor iniciado
+PRIMEIRA_LINHA_ERRO="ERRO: o ambiente completo (1_up_environment.sh) está no ar:"
+# chk_recusa TAG ITEM: rc 1, a 1ª linha é o ERRO (nada antes), mensagem com o ITEM,
+# nenhum sudo, nenhum servidor iniciado
 chk_recusa() {
     local sb; sb=$(sb_ncap "$1")
     [[ "$(rc_de "$1")" -eq 1 ]] \
-        && grep -q "ambiente completo (1_up_environment.sh) está no ar" "${sb}/saida.txt" \
+        && [[ "$(head -1 "${sb}/saida.txt")" == "${PRIMEIRA_LINHA_ERRO}" ]] \
         && grep -qF -- "$2" "${sb}/saida.txt" \
         && [[ ! -s "${sb}/sudo.log" ]] && [[ ! -f "${sb}/carla_falso/iniciado.txt" ]]
 }
@@ -405,6 +411,37 @@ chk_up_ja() { local sb; sb=$(sb_ncap "$1")
         && [[ ! -f "${sb}/carla_falso/iniciado.txt" ]]; }
 esperar "servidor já no ar: reaproveitado, nenhum outro iniciado (rc=$(rc_de up_ja_no_ar))" chk_up_ja up_ja_no_ar
 
+# vcan0/vcan2 que já existem: reaproveitados, sem sudo para eles
+chk_up_vcans() { # TAG "SUDO ESPERADO" MENSAGEM
+    local sb; sb=$(sb_ncap "$1")
+    [[ "$(rc_de "$1")" -eq 0 ]] && [[ "$(cat "${sb}/sudo.log")" == "$2" ]] && grep -qF "$3" "${sb}/saida.txt"
+}
+roda_ncap ncap/up_ncap.sh up_ncap.sh up_vcans_existem "FAKE_LINKS=vcan0 vcan2"
+roda_ncap ncap/up_ncap.sh up_ncap.sh up_so_vcan0 "FAKE_LINKS=vcan0"
+roda_ncap ncap/up_ncap.sh up_ncap.sh up_vcan2_down "FAKE_LINKS=vcan0 vcan2:down"
+limpar_processos
+esperar "vcan0 e vcan2 já existem: reaproveitados, nenhum sudo (rc=$(rc_de up_vcans_existem))" \
+    chk_up_vcans up_vcans_existem "" "vcan0 e vcan2 já existem: reaproveitados."
+esperar "só o vcan0 existe: cria só o vcan2" \
+    chk_up_vcans up_so_vcan0 $'sudo modprobe vcan\nsudo ip link add dev vcan2 type vcan\nsudo ip link set up vcan2' "vcan0 já existe: reaproveitado."
+esperar "vcan2 existe mas está DOWN: só o ativa" \
+    chk_up_vcans up_vcan2_down "sudo ip link set up vcan2" "Ativando vcan2 (estava DOWN)"
+mutante ncap/up_ncap.sh "${WORK}/up_sempre_cria.sh" '    case "$(estado_vcan "${dev}")" in' '    case ausente in'
+roda_ncap "${WORK}/up_sempre_cria.sh" up_ncap.sh up_mut_vcans "FAKE_LINKS=vcan0 vcan2"
+limpar_processos
+negativo "vcan0/vcan2 existentes sem sudo (mutante: sempre cria)" \
+    chk_up_vcans up_mut_vcans "" "vcan0 e vcan2 já existem: reaproveitados."
+# 1ª linha do erro de conflito: mutante da lib que escreve uma linha em branco antes
+mutante ncap/lib_ambiente.sh "${WORK}/lib_linha_em_branco.sh" "    {
+        printf 'ERRO:" "    echo >&2
+    {
+        printf 'ERRO:"
+LIB_SRC="${WORK}/lib_linha_em_branco.sh" roda_ncap ncap/down_ncap.sh down_ncap.sh down_mut_branco "FAKE_LINKS=vcan1"
+LIB_SRC="${WORK}/lib_linha_em_branco.sh" roda_ncap ncap/up_ncap.sh up_ncap.sh up_mut_branco "FAKE_LINKS=vcan1"
+chk_primeira_linha() { [[ "$(rc_de "$1")" -eq 1 && "$(head -1 "$(sb_ncap "$1")/saida.txt")" == "${PRIMEIRA_LINHA_ERRO}" ]]; }
+negativo "down_ncap: 1ª linha é o ERRO (mutante: linha em branco antes)" chk_primeira_linha down_mut_branco
+negativo "up_ncap: 1ª linha é o ERRO (mutante: linha em branco antes)" chk_primeira_linha up_mut_branco
+
 # --- down_ncap ---
 # prepara_down TAG MODO_RUN: processos falsos de verdade (ncap.run e CarlaUE4) e a tabela com os PIDs deles
 prepara_down() {
@@ -443,6 +480,7 @@ limpar_processos
 chk_down_recusa() { # TAG: rc 1, ninguém recebeu sinal, nenhum sudo
     local sb; sb=$(sb_ncap "$1")
     [[ "$(rc_de "$1")" -eq 1 ]] && grep -q "Use ./2_down_environment.sh" "${sb}/saida.txt" \
+        && [[ "$(head -1 "${sb}/saida.txt")" == "${PRIMEIRA_LINHA_ERRO}" ]] \
         && [[ ! -s "${WORK}/ordem_$1.txt" ]] && [[ "$(vivos "$2")" -eq 3 ]] && [[ ! -s "${sb}/sudo.log" ]]
 }
 prepara_down down_conflito normal

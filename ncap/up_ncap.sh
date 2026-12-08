@@ -48,20 +48,37 @@ done
 
 # 1. nunca junto com o ambiente completo (antes de qualquer sudo)
 if lista=$(conflitos_ambiente_completo); then
-    echo "ERRO: o ambiente completo (1_up_environment.sh) está no ar:" >&2
-    echo "${lista}" >&2
-    echo "      Rode ./2_down_environment.sh antes de subir o ambiente NCAP." >&2
-    exit 1
+    recusar_conflito "${lista}" "Rode ./2_down_environment.sh antes de subir o ambiente NCAP."
 fi
 
 LOG_DIR="${REPO}/logs"
 mkdir -p "${LOG_DIR}"
 
-# 2. barramentos (tolera que já existam)
-echo "Criando ${VCAN_VEICULO} e ${VCAN_RADAR}..."
-sudo modprobe vcan
+# 2. barramentos: reaproveita os que já existem (sem sudo); cria os que faltam
+#    e ativa os que estão DOWN
+criar=(); ativar=(); prontos=()
 for dev in "${VCAN_VEICULO}" "${VCAN_RADAR}"; do
-    sudo ip link add dev "${dev}" type vcan 2>/dev/null || true
+    case "$(estado_vcan "${dev}")" in
+        up)      prontos+=("${dev}") ;;
+        down)    ativar+=("${dev}") ;;
+        *)       criar+=("${dev}") ;;
+    esac
+done
+if [[ ${#prontos[@]} -eq 2 ]]; then
+    echo "${VCAN_VEICULO} e ${VCAN_RADAR} já existem: reaproveitados."
+elif [[ ${#prontos[@]} -eq 1 ]]; then
+    echo "${prontos[0]} já existe: reaproveitado."
+fi
+if [[ ${#criar[@]} -gt 0 ]]; then
+    echo "Criando ${criar[*]}..."
+    sudo modprobe vcan
+    for dev in "${criar[@]}"; do
+        sudo ip link add dev "${dev}" type vcan 2>/dev/null || true
+        sudo ip link set up "${dev}"
+    done
+fi
+for dev in "${ativar[@]}"; do
+    echo "Ativando ${dev} (estava DOWN)..."
     sudo ip link set up "${dev}"
 done
 

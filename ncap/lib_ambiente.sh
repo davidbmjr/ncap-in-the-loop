@@ -38,6 +38,28 @@ conflitos_ambiente_completo() {
     return ${achou}
 }
 
+# recusar_conflito "LISTA" "DICA": a mensagem de conflito (sempre começa pela
+# linha "ERRO: ..."; nada antes dela) no stderr, e sai com 1.
+recusar_conflito() {
+    {
+        printf 'ERRO: o ambiente completo (1_up_environment.sh) está no ar:\n'
+        printf '%s\n' "$1"
+        printf '      %s\n' "$2"
+    } >&2
+    exit 1
+}
+
+# estado_vcan DEV: "up", "down" ou "ausente" (ip link show, sem sudo)
+estado_vcan() {
+    local saida
+    saida=$(ip link show dev "$1" 2>/dev/null) || { echo ausente; return 0; }
+    if [[ "${saida}" =~ \<([^>]*)\> && ",${BASH_REMATCH[1]}," == *",UP,"* ]]; then
+        echo up
+    else
+        echo down
+    fi
+}
+
 # pids_carla: PIDs do servidor do CARLA (o CarlaUE4.sh e o binário)
 pids_carla() {
     pgrep -d ' ' -f "CarlaUE4"

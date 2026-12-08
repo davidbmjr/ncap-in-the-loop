@@ -22,10 +22,7 @@ for arg in "$@"; do
 done
 
 if lista=$(conflitos_ambiente_completo); then
-    echo "ERRO: o ambiente completo (1_up_environment.sh) está no ar:" >&2
-    echo "${lista}" >&2
-    echo "      Use ./2_down_environment.sh para descer." >&2
-    exit 1
+    recusar_conflito "${lista}" "Use ./2_down_environment.sh para descer."
 fi
 
 # espera_sair "PIDS" TENTATIVAS: espera os PIDs terminarem (0,2 s por tentativa)

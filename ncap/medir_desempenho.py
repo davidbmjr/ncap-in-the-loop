@@ -182,7 +182,10 @@ def texto_resumo(rel):
         "máquina (fim):    %s" % maquina.descrever(rel["maquina"]["fim"]),
         "cpu: %s | kernel %s" % (rel["maquina"]["inicio"].get("cpu"), rel["maquina"]["inicio"].get("kernel")),
         "servidor: %s" % (rel["servidor_processo"]["linha"] or "?"),
+        "servidor (início): %s" % servidor_local.descrever_uso(rel["servidor_processo"].get("uso")),
     ]
+    if "servidor_uso_fim" in rel:
+        linhas.append("servidor (fim):    %s" % servidor_local.descrever_uso(rel["servidor_uso_fim"]))
     for aviso in rel["servidor_processo"]["avisos"]:
         linhas.append("AVISO (servidor): %s" % aviso)
     if rel["maquina"]["mudancas"]:
@@ -264,6 +267,7 @@ def main(argv=None):
         inicio = maquina.estado()
         processo = servidor_local.estado(op.host, op.porta)
         print("servidor: %s" % (processo["linha"] or "?"))
+        print("servidor: %s" % servidor_local.descrever_uso(processo.get("uso")))
         for aviso in processo["avisos"]:
             print("AVISO (servidor): %s" % aviso)
         print("máquina: %s" % maquina.descrever(inicio))
@@ -275,6 +279,7 @@ def main(argv=None):
             medicoes.append(medir(client, escolhido, op.passos, op.saida, print, bus, op.sem_ponte,
                                      op.renderizacao))
         fim = maquina.estado()
+        uso_fim = servidor_local.estado(op.host, op.porta).get("uso")
     except run.ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return run.SERVIDOR_SINCRONO
@@ -300,6 +305,7 @@ def main(argv=None):
         "aquecimento": primeiro["aquecimento"],
         "servidor": primeiro["servidor"]["versao"],
         "servidor_processo": processo,
+        "servidor_uso_fim": uso_fim,
         "regra_passo": [list(x) for x in config.REGRA_PASSO],
         "maquina": {"inicio": inicio, "fim": fim, "mudancas": maquina.mudancas(inicio, fim)},
         "medicoes": [{"passo_s": m["passo_s"], "decisao": m["decisao"],

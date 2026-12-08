@@ -6,6 +6,10 @@ janela e em Low: o relatório registra a linha do processo e avisa se não for.
 
 Cada servidor aparece em 2 linhas do "pgrep -af CarlaUE4": o CarlaUE4.sh e o
 binário (CarlaUE4-Linux-Shipping). Só as linhas do binário contam.
+
+Etapa 3: o desempenho do servidor cai com o tempo de uso (57 min no ar e o
+etapa-2.sh inteiro: p99 do laço de 1,9 para ~8 ms). O estado traz também há
+quanto tempo o binário está no ar e a CPU dele (ps -o etimes,pcpu,cputimes).
 """
 import os
 import subprocess
@@ -73,11 +77,41 @@ def avisos(linhas, porta=PORTA_PADRAO):
     return lista
 
 
-def estado(host="localhost", porta=PORTA_PADRAO, comando=("pgrep", "-af", "CarlaUE4")):
+def _ps(pid):
+    return ["ps", "-o", "etimes=,pcpu=,cputimes=", "-p", str(pid)]
+
+
+def uso(pid, comando=None):
+    """{"pid", "no_ar_s", "cpu_media_pct" (desde a subida), "cpu_s"} ou None."""
+    if pid is None:
+        return None
+    if comando is None:
+        comando = _ps(pid)
+    elif callable(comando):
+        comando = comando(pid)
+    try:
+        r = subprocess.run(comando, capture_output=True, text=True, timeout=5)
+        no_ar, cpu, cpu_s = r.stdout.split()[:3]
+        if r.returncode != 0:
+            return None
+        return {"pid": int(pid), "no_ar_s": int(no_ar), "cpu_media_pct": float(cpu), "cpu_s": int(cpu_s)}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def descrever_uso(u):
+    if not u:
+        return "tempo no ar desconhecido"
+    return ("no ar há %d s (%s min), CPU média %.0f %% desde a subida"
+            % (u["no_ar_s"], ("%.1f" % (u["no_ar_s"] / 60.0)).replace(".", ","), u["cpu_media_pct"]))
+
+
+def estado(host="localhost", porta=PORTA_PADRAO, comando=("pgrep", "-af", "CarlaUE4"), comando_ps=None):
     if host not in LOCAIS:
         return {"processos": [], "linha": None,
-                "avisos": ["servidor remoto (%s): argumentos não conferidos" % host]}
+                "avisos": ["servidor remoto (%s): argumentos não conferidos" % host], "uso": None}
     linhas = processos(comando)
     binarios = linhas_binario(linhas)
+    pid = int(binarios[0].split()[0]) if binarios else None
     return {"processos": linhas, "linha": binarios[0] if binarios else None,
-            "avisos": avisos(linhas, porta)}
+            "avisos": avisos(linhas, porta), "uso": uso(pid, comando_ps)}

@@ -24,6 +24,7 @@ import subprocess
 import sys
 
 from ncap import config
+from ncap import servidor as servidor_local
 
 CODIGOS_DO_RUN = (0, 7, 8)          # aprovado, reprovado, inválido (ncap/run.py)
 
@@ -98,8 +99,11 @@ def sobras_no_mundo(host=config.HOST, porta=config.PORTA):
             if a.type_id.startswith("vehicle.") or a.type_id.startswith("sensor.")]
 
 
-def repetir(v_kmh, n, saida, executar, sobras, log=print):
+def repetir(v_kmh, n, saida, executar, sobras, log=print, uso_servidor=None):
     os.makedirs(saida, exist_ok=True)
+    uso_inicio = uso_servidor() if uso_servidor else None
+    if uso_inicio:
+        log("servidor: %s" % servidor_local.descrever_uso(uso_inicio))
     base = "repeticoes-ccrs-%gkmh" % v_kmh
     resultados, codigos, erro = [], [], None
     for i in range(n):
@@ -132,6 +136,7 @@ def repetir(v_kmh, n, saida, executar, sobras, log=print):
         comp["problemas"].insert(0, erro)
     resumo = dict(comp, data=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                   n=n, codigos_run=codigos,
+                  servidor_uso={"inicio": uso_inicio, "fim": uso_servidor() if uso_servidor else None},
                   criterio={"tol_kmh": config.REPETICAO_TOL_KMH, "tol_passos": config.REPETICAO_TOL_PASSOS,
                             "faixa_vut_kmh": [v_kmh + config.CCRS_TOL_VUT_KMH[0],
                                               v_kmh + config.CCRS_TOL_VUT_KMH[1]]},
@@ -168,7 +173,8 @@ def main(argv=None):
         return subprocess.call(comando_run(op.velocidade, arq, extra), stdout=subprocess.DEVNULL)
 
     return repetir(op.velocidade, op.n, op.saida, executar,
-                   lambda: sobras_no_mundo(op.host, op.porta))
+                   lambda: sobras_no_mundo(op.host, op.porta),
+                   uso_servidor=lambda: servidor_local.estado(op.host, op.porta).get("uso"))
 
 
 if __name__ == "__main__":

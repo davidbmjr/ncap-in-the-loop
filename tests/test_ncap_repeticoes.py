@@ -89,6 +89,21 @@ def test_repetir_grava_evidencia_e_sai_com_0(tmp_path):
     assert resumo["criterio"]["tol_kmh"] == config.REPETICAO_TOL_KMH
 
 
+def test_resumo_registra_o_tempo_no_ar_do_servidor(tmp_path):
+    def executar(i, arq):
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump(resultado(), f)
+        return 7
+
+    u0 = {"pid": 1, "no_ar_s": 30, "cpu_media_pct": 200.0, "cpu_s": 60}
+    u1 = dict(u0, no_ar_s=120)
+    usos = iter([u0, u1])
+    rep.repetir(50.0, 2, str(tmp_path), executar=executar, sobras=lambda: [], log=lambda *a: None,
+                uso_servidor=lambda: next(usos))
+    resumo = json.loads((tmp_path / "repeticoes-ccrs-50kmh.json").read_text(encoding="utf-8"))
+    assert resumo["servidor_uso"] == {"inicio": u0, "fim": u1}
+
+
 def test_sobra_de_ator_para_antes_da_repeticao(tmp_path):
     n = []
 

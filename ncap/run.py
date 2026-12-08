@@ -392,6 +392,9 @@ def descrever(r):
         linha += " | overruns %d (%d após o aquecimento), atraso máx %.2f ms" % (
             r["tempo_real"]["overruns"], r["tempo_real"]["overruns_apos_aquecimento"],
             r["tempo_real"]["atraso_max_ms"])
+    uso = (r.get("servidor") or {}).get("uso")
+    if uso:
+        linha += " | servidor " + servidor_local.descrever_uso(uso)
     return linha
 
 

@@ -665,3 +665,10 @@ def test_destroy_que_devolve_false_e_refeito_pelo_id(monkeypatch):
     run.limpar(m, ORIGINAL, [AtorTeimoso()], True, lambda *a: None, client=ClienteLote())
     assert lotes == [[("destroy", 77)]]
     assert m.aplicadas[-1] == ORIGINAL.tupla()
+
+
+def test_descrever_mostra_o_tempo_no_ar_do_servidor():
+    r = executar(Mundo())
+    assert "uso" in r["servidor"]
+    r["servidor"]["uso"] = {"pid": 1, "no_ar_s": 3420, "cpu_media_pct": 236.0, "cpu_s": 1}
+    assert "servidor no ar há 3420 s (57,0 min), CPU média 236 %" in run.descrever(r)

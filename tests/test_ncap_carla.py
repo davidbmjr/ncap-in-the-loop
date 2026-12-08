@@ -359,7 +359,16 @@ def test_radar_realtime_periodos_ordem_e_meas_counter(carla_cliente, tmp_path):
     tolerado), média 72 ms ± 1 %, 0x60B depois do 0x60A, MeasCounter sem salto e 0x201 a 1 s."""
     _precisa_radar_dbc()
     from ncap import periodos_radar
-    r, escuta = executar_com_radar(["--cenario", "ccrs", "--velocidade", "50", "--realtime"], None)
+    # O run.py num processo à parte: com ele no mesmo processo, a thread do Notifier disputa o
+    # GIL com o laço e atrasa o envio (medido: um intervalo de 96 ms, que o candump de um
+    # ncap.run separado não mostra). É assim que o radar roda de verdade.
+    escuta = Escuta("vcan2")
+    try:
+        p = rodar(["--cenario", "ccrs", "--velocidade", "50", "--realtime", "--json", str(tmp_path / "r.json")])
+    finally:
+        escuta.fechar()
+    assert p.returncode == 7, p.stdout + p.stderr        # CCRs sem ECU: reprovado
+    r = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
     linhas = ["(%.6f)  vcan2  %03X   [%d]  %s" % (q.timestamp, q.arbitration_id, q.dlc,
                                                  " ".join("%02X" % b for b in q.data)) for q in escuta.quadros]
     (tmp_path / "vcan2.txt").write_text("\n".join(linhas) + "\n", encoding="utf-8")

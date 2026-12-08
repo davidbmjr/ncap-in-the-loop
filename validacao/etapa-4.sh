@@ -67,6 +67,12 @@ if [[ "${PY_VER}" != "3.9" && "${PY_VER}" != "3.10" ]]; then
     echo "        Ative o n4s_env: conda activate n4s_env  (ou PYTHON=/caminho/python3.9)"
     exit 2
 fi
+if [[ "${SEM_REGRESSAO:-0}" != 1 && "${CONDA_DEFAULT_ENV:-}" != "n4s_env" ]]; then
+    # as cópias do etapa-1/2.sh rodam o up_ncap no sandbox, e ele recusa sem o n4s_env ativo
+    echo "[FALHA] conda ativo: '${CONDA_DEFAULT_ENV:-nenhum}'. A regressão (up_ncap no sandbox) precisa do n4s_env."
+    echo "        Rode: conda activate n4s_env  (ou SEM_REGRESSAO=1)"
+    exit 2
+fi
 echo "Python: ${PY} ($("${PY}" --version 2>&1))"
 echo "máquina: $("${PY}" -c 'from ncap import maquina; print(maquina.descrever(maquina.estado()))' 2>&1)"
 echo "servidor: $("${PY}" -c 'from ncap import servidor as s; print(s.descrever_uso(s.estado().get("uso")))' 2>&1)"

@@ -210,3 +210,22 @@ def test_laco_overruns_no_tempo_real_reprovam():
 
 def test_saida_padrao_e_a_da_etapa_2():
     assert medir.argumentos([]).saida == "validacao/evidencias/etapa-2"
+
+
+def test_renderizacao_e_repassada_ao_run(monkeypatch, tmp_path):
+    """Etapa 3 (item 8): medir nos dois modos; o padrão continua "desligar"."""
+    assert medir.argumentos([]).renderizacao == "desligar"
+    assert medir.argumentos(["--renderizacao", "manter"]).renderizacao == "manter"
+    vistos = []
+
+    class Para(Exception):
+        pass
+
+    def executar(client, op, log, bus):
+        vistos.append(op.renderizacao)
+        raise Para
+
+    monkeypatch.setattr(medir.run, "executar", executar)
+    with pytest.raises(Para):
+        medir.medir(None, 0.010, 30, str(tmp_path), print, renderizacao="manter")
+    assert vistos == ["manter"]

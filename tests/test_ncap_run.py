@@ -136,7 +136,7 @@ class Mundo:
         if self.colisao_no_tick and self.ticks == self.colisao_no_tick:
             for s in self.sensores:
                 if s.callback:
-                    s.callback(SimpleNamespace(frame=self.ticks, other_actor=SimpleNamespace(type_id="static.guardrail")))
+                    s.callback(SimpleNamespace(frame=self.ticks, other_actor=SimpleNamespace(id=7, type_id="static.guardrail")))
         return self.ticks
 
     def get_map(self):
@@ -216,6 +216,18 @@ def test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim():
     assert r["tick"]["n"] == 25                # 30 - 5 de aquecimento
     assert len(r["amostras_ms"]) == 30
     assert r["passo_s"] == 0.010 and r["mapa"] == "Town04"
+
+
+def test_renderizacao_manter_nao_mexe_no_no_rendering_mode():
+    """Etapa 3 (item 8): --renderizacao manter deixa o no_rendering_mode como estava; o
+    padrão continua desligando a renderização. O relatório registra o modo."""
+    m = Mundo(Settings(False, None, False))
+    r = executar(m, "--renderizacao", "manter")
+    assert m.aplicadas[0] == (True, 0.010, False) and r["renderizacao"] == "manter"
+    m = Mundo(Settings(False, None, True))
+    executar(m, "--renderizacao", "manter")
+    assert m.aplicadas[0] == (True, 0.010, True)
+    assert executar(Mundo())["renderizacao"] == "desligar"
 
 
 def test_cria_so_o_ego_hero_e_destroi_no_fim():
@@ -624,3 +636,32 @@ def test_main_publica_no_vcan0_por_padrao():
     assert run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(mundo), fabrica_bus=fabrica) == 0
     por_canal = {b.channel: len(b.enviados) for b in abertos}
     assert por_canal["vcan0"] == 30 * 6 + 3 and por_canal["vcan2"] == 0
+
+
+def test_destroy_que_devolve_false_e_refeito_pelo_id(monkeypatch):
+    """CARLA real (Etapa 3): ator criado no modo síncrono e ainda sem tick -> destroy()
+    devolve False ("already dead") e o ator FICA no mundo. A limpeza refaz pelo id com
+    client.apply_batch_sync([DestroyActor]), que vai direto ao servidor."""
+    lotes = []
+
+    class AtorTeimoso:
+        id, is_listening = 77, False
+
+        def destroy(self):
+            return False
+
+    class Comando:
+        @staticmethod
+        def DestroyActor(i):
+            return ("destroy", i)
+
+    class ClienteLote:
+        def apply_batch_sync(self, cmds):
+            lotes.append(cmds)
+            return [SimpleNamespace(error="")]
+
+    monkeypatch.setattr(run.carla, "command", Comando, raising=False)
+    m = Mundo()
+    run.limpar(m, ORIGINAL, [AtorTeimoso()], True, lambda *a: None, client=ClienteLote())
+    assert lotes == [[("destroy", 77)]]
+    assert m.aplicadas[-1] == ORIGINAL.tupla()

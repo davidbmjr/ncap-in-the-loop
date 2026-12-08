@@ -9,7 +9,8 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   2. confere o mapa (Town04): se for outro, recusa (código 9) sem load_world, porque o
      up_ncap já sobe no mapa e trocar = reiniciar o servidor. --carregar-mapa faz o
      load_world (com a estabilização); o mapa NÃO volta ao anterior no fim;
-  3. liga o modo síncrono com o passo do config.py e no_rendering_mode=True;
+  3. liga o modo síncrono com o passo do config.py e no_rendering_mode=True
+     (--renderizacao manter: não mexe nele);
   4. cria só o ego (role_name "hero"), parado ou andando com limite de velocidade
      (ncap/piloto.py; --velocidade-max 0 = acelerador constante), e um sensor de
      colisão nele; recusa (código 5) se o mapa não tem reta para a execução inteira;
@@ -25,7 +26,8 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
 
 Códigos de saída: 0 ok; 1 erro; 2 --bus não implementado; 3 servidor já
 síncrono; 4 barramento CAN indisponível; 5 reta insuficiente para o "andando";
-6 colisão (execução reprovada; o JSON é gravado); 9 mapa errado;
+6 colisão (execução reprovada; o JSON é gravado); 7 CCRs reprovado; 8 CCRs
+inválido (no CCRs, 0 = aprovado); 9 mapa errado;
 130 interrompido (depois da limpeza).
 """
 import argparse
@@ -38,7 +40,7 @@ import time
 
 import carla
 
-from ncap import barramento, config, estatisticas, estabilizacao, maquina, piloto, reta
+from ncap import barramento, ccrs, config, estatisticas, estabilizacao, maquina, piloto, reta
 from ncap import ponte as ponte_mod
 from ncap.ponte import Ponte
 from ncap import servidor as servidor_local
@@ -46,6 +48,8 @@ from ncap.tempo_real import RelogioTempoReal
 
 OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
 RETA_INSUFICIENTE, COLISAO, MAPA_ERRADO = 5, 6, 9
+CCRS_REPROVADO, CCRS_INVALIDO = 7, 8          # CCRs: 0 aprovado, 7 reprovado, 8 inválido
+CODIGO_VEREDITO = {"aprovado": OK, "reprovado": CCRS_REPROVADO, "inválido": CCRS_INVALIDO}
 
 
 class ServidorSincrono(RuntimeError):
@@ -66,7 +70,10 @@ def limite_kmh(op):
 
 
 def reta_exigida_m(op):
-    """Reta à frente do spawn: a distância máxima da execução (limite x tempo) + margem."""
+    """Reta à frente do spawn: a distância máxima da execução (limite x tempo) + margem;
+    no CCRs, até o alvo (aceleração + TTC 4 s + folga) + margem (ncap/ccrs.py)."""
+    if op.cenario == "ccrs":
+        return ccrs.reta_exigida_m(op.velocidade)
     v = limite_kmh(op)
     if v is None:
         return config.RETA_DISTANCIA_M
@@ -98,18 +105,23 @@ def criar_ego(world, op, log):
         indice = op.spawn
         desvio = reta.desvio_max(waypoint_de(pontos[indice]), distancia, config.RETA_PASSO_M)
     if desvio > config.RETA_DESVIO_MAX_GRAUS:
+        if op.cenario == "ccrs":
+            pedido, saida = "a %.0f km/h" % op.velocidade, "Reduza --velocidade (ou use outro mapa)."
+        else:
+            pedido = "com %d passos (limite %s)" % (
+                op.passos, "%.0f km/h" % limite_kmh(op) if limite_kmh(op) else "nenhum")
+            saida = "Reduza --passos ou --velocidade-max."
         raise RetaInsuficiente(
-            "o cenário %s com %d passos (limite %s) precisa de %.0f m de reta, e a melhor do mapa "
-            "(ponto %d) desvia %.2f° (máx %.1f°): o ego sairia da pista. Reduza --passos ou "
-            "--velocidade-max." % (op.cenario, op.passos, "%.0f km/h" % limite_kmh(op) if limite_kmh(op)
-                                   else "nenhum", distancia, indice, desvio, config.RETA_DESVIO_MAX_GRAUS))
+            "o cenário %s %s precisa de %.0f m de reta, e a melhor do mapa (ponto %d) desvia %.2f° "
+            "(máx %.1f°): o ego sairia da pista. %s" % (
+                op.cenario, pedido, distancia, indice, desvio, config.RETA_DESVIO_MAX_GRAUS, saida))
     ego = world.try_spawn_actor(bp, pontos[indice])
     if ego is None:
         raise RuntimeError("não foi possível criar o ego no ponto %d (ocupado?)" % indice)
-    return ego, indice
+    return ego, indice, waypoint_de(pontos[indice])
 
 
-def limpar(world, original, atores, configurou, log):
+def limpar(world, original, atores, configurou, log, client=None):
     """Destrói os atores e restaura as configurações; cada passo no seu try.
 
     SIGINT e SIGTERM ficam ignorados durante a limpeza: um segundo Ctrl+C não
@@ -123,7 +135,12 @@ def limpar(world, original, atores, configurou, log):
             try:
                 if getattr(ator, "is_listening", False):
                     ator.stop()        # sensor: para de ouvir antes de destruir
-                ator.destroy()
+                if ator.destroy() is False and client is not None:
+                    # CARLA: ator criado no modo síncrono e ainda sem tick -> "already dead",
+                    # mas ele continua no mundo. Pelo id, o pedido vai direto ao servidor.
+                    for resposta in client.apply_batch_sync([carla.command.DestroyActor(ator.id)]):
+                        if resposta.error:
+                            log("ERRO ao destruir o ator %s pelo id: %s" % (ator.id, resposta.error))
             except Exception as erro:  # noqa: BLE001
                 log("ERRO ao destruir o ator %s: %s" % (getattr(ator, "id", "?"), erro))
         if configurou:
@@ -170,19 +187,28 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         ajustes = world.get_settings()
         ajustes.synchronous_mode = True
         ajustes.fixed_delta_seconds = op.passo
-        ajustes.no_rendering_mode = True
+        if op.renderizacao == "desligar":
+            ajustes.no_rendering_mode = True
         configurou = True      # antes do apply: se ele falhar no meio, restaura igual
         world.apply_settings(ajustes)
 
-        ego, indice = criar_ego(world, op, log)
+        ego, indice, wp_ego = criar_ego(world, op, log)
         atores.append(ego)
-        # colisão em qualquer execução reprova (o "andando" antigo terminava no guard-rail)
+        # colisão em qualquer execução reprova (o "andando" antigo terminava no guard-rail);
+        # no CCRs, quem decide é o cenário (o contato com o alvo é o impacto)
         colisoes = []
         sensor = world.spawn_actor(world.get_blueprint_library().find("sensor.other.collision"),
                                    carla.Transform(), attach_to=ego)
         atores.append(sensor)
-        sensor.listen(lambda e: colisoes.append((e.frame, e.other_actor.type_id)))
+        sensor.listen(lambda e: colisoes.append((e.frame, e.other_actor.id, e.other_actor.type_id)))
+        cenario = None
+        if op.cenario == "ccrs":
+            cenario = ccrs.CenarioCCRs(world, ego, wp_ego, op, log=log,   # cria o alvo
+                                       z_spawn=world.get_map().get_spawn_points()[indice].location.z)
+            atores.append(cenario.alvo)
         world.tick()           # o ego passa a existir na simulação
+        if cenario:
+            cenario.preparar()
         estab = None
         if carregou:
             # depois de um load_world: ticks descartados (com o ego já no mundo)
@@ -203,21 +229,25 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             else:                  # o piloto PI segura o limite (acelerador até --acelerador)
                 pi = piloto.PilotoPI(limite, op.passo, acel_max=op.acelerador)
                 controle = _pilotar(ego, pi, controle)
+        elif cenario:              # CCRs: o PI mira o meio da faixa [v, v + 1] do protocolo
+            pi = piloto.PilotoPI(op.velocidade + config.CCRS_SETPOINT_ACIMA_KMH, op.passo)
+            controle = _pilotar(ego, pi, controle)
         inicio = ego.get_location()
         if ponte:
             ponte.atualizar(ego)       # quadros da 1ª transmissão: o estado de agora
             if ao_passo:
                 ao_passo(0, ego)
 
-        log("medindo %d passos de %.0f ms (%s, %s, %s)..." % (
-            op.passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre",
+        n_passos = cenario.teto if cenario else op.passos
+        log("medindo %s%d passos de %.0f ms (%s, %s, %s)..." % (
+            "até o fim do teste, no máximo " if cenario else "", n_passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre",
             "ponte no %s" % getattr(bus, "channel_info", "barramento do veículo") if ponte else "sem ponte"))
         tempos, lacos, atrasos = [], [], []
         rt = RelogioTempoReal(op.passo, relogio=relogio, dormir=dormir) if op.realtime else None
         if rt:
             rt.iniciar()
         frame0 = None
-        for i in range(op.passos):
+        for i in range(n_passos):
             inicio_laco = relogio()
             if ponte:
                 ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
@@ -230,9 +260,15 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
                 ponte.atualizar(ego)
             if pi is not None:         # piloto PI (ncap/piloto.py)
                 controle = _pilotar(ego, pi, controle)
+            terminou = False
+            if cenario:
+                cenario.registrar(i, frame)
+                terminou = cenario.terminou(colisoes)
             lacos.append(relogio() - inicio_laco)
             if ao_passo:
                 ao_passo(i + 1, ego)
+            if terminou:
+                break
             if rt:
                 atrasos.append(rt.esperar_proximo())
 
@@ -245,10 +281,17 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         r["ego"]["velocidade_max_kmh"] = limite
         r["ego"]["reta_exigida_m"] = reta_exigida_m(op)
         r["colisoes"] = resumo_colisoes(list(colisoes), frame0)
-        r["veredito"] = ("REPROVADA: colisão (%d eventos)" % r["colisoes"]["n"]) if r["colisoes"]["n"] else "ok"
+        if cenario:
+            r["passos"] = len(tempos)
+            r["ccrs"] = cenario.avaliar(list(colisoes))
+            r["veredito"] = r["ccrs"]["veredito"]
+            # D1 do laço só no JSON: no modo livre, o relógio não muda o resultado (Etapa 3)
+            r["criterio_laco"] = estatisticas.avaliar_laco(r)
+        else:
+            r["veredito"] = ("REPROVADA: colisão (%d eventos)" % r["colisoes"]["n"]) if r["colisoes"]["n"] else "ok"
         return r
     finally:
-        limpar(world, original, atores, configurou, log)
+        limpar(world, original, atores, configurou, log, client=client)
 
 
 def velocidade_kmh(ego):
@@ -266,13 +309,13 @@ def _pilotar(ego, pi, anterior):
 
 
 def resumo_colisoes(eventos, frame0):
-    """eventos: [(frame, type_id do outro ator)]; passo = frame - frame do 1º passo medido."""
+    """eventos: [(frame, id, type_id do outro ator)]; passo = frame - frame do 1º passo medido."""
     if not eventos:
         return {"n": 0, "primeira": None, "outros": []}
-    frame, outro = eventos[0]
+    frame, _, outro = eventos[0]
     passo = frame - frame0 if isinstance(frame, int) and isinstance(frame0, int) else None
     return {"n": len(eventos), "primeira": {"passo": passo, "frame": frame, "outro": outro},
-            "outros": sorted({o for _, o in eventos})}
+            "outros": sorted({o for _, _, o in eventos})}
 
 
 def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distancia, lacos=None, ponte=None):
@@ -284,6 +327,7 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         "passo_s": op.passo,
         "cenario": op.cenario,
         "modo": "tempo_real" if op.realtime else "livre",
+        "renderizacao": op.renderizacao,
         "passos": op.passos,
         "aquecimento": aq,
         "tick": estatisticas.resumo(tempos[aq:]),
@@ -339,7 +383,9 @@ def descrever(r):
         linha += " | ponte: %d transmissões, %d erros de envio, saturações %s" % (
             p["transmissoes"], p["erros_envio"], p["saturacoes"] or "nenhuma")
     c = r.get("colisoes")
-    if c and c["n"]:
+    if r.get("ccrs"):
+        linha += " | " + descrever_ccrs(r["ccrs"])
+    elif c and c["n"]:
         linha += " | COLISÃO: %d eventos (1º no passo %s, com %s): execução REPROVADA" % (
             c["n"], c["primeira"]["passo"], c["primeira"]["outro"])
     if r["tempo_real"]:
@@ -349,9 +395,34 @@ def descrever(r):
     return linha
 
 
+def descrever_ccrs(c):
+    imp = c["impacto"]
+    texto = "CCRs %.0f km/h: %s" % (c["velocidade_kmh"], c["veredito"].upper())
+    if c["t0"]:
+        texto += ", T0 no passo %d a %.2f km/h" % (c["t0"]["passo"], c["t0"]["v_kmh"])
+    if imp:
+        texto += ", impacto no passo %s a %.2f km/h (%s; redução %.2f km/h%s)" % (
+            imp["passo"], imp["v_impacto_kmh"], imp["outro"], c["reducao_kmh"],
+            ", velocidade cheia" if c["impacto_velocidade_cheia"] else "")
+    else:
+        texto += ", sem impacto (fim: %s)" % c["fim"]
+    if c["motivos"]:
+        texto += " | motivos: " + "; ".join(c["motivos"])
+    return texto
+
+
 def argumentos(argv=None):
     p = argparse.ArgumentParser(prog="python -m ncap.run", description=__doc__.split("\n")[0])
-    p.add_argument("--cenario", choices=("parado", "andando"), default="parado")
+    p.add_argument("--cenario", choices=("parado", "andando", "ccrs"), default="parado",
+                   help="ccrs: alvo parado na mesma faixa (Euro NCAP AEB C2C v4.3.1); o teste termina "
+                        "no contato, com o ego parado ou passando o alvo (--passos não vale)")
+    p.add_argument("--velocidade", type=float, default=config.CCRS_VELOCIDADE_PADRAO_KMH,
+                   help="CCRs: velocidade de teste do ego em km/h (%g a %g)" % (
+                       config.CCRS_VELOCIDADE_MIN_KMH, config.CCRS_VELOCIDADE_MAX_KMH))
+    p.add_argument("--sobreposicao", type=int, default=100,
+                   help="CCRs: sobreposição em %% (só 100 nesta etapa; a matriz é da Etapa 7)")
+    p.add_argument("--alvo-lateral", type=float, default=0.0,
+                   help="CCRs, só para testes negativos: desloca o alvo em m (ISO, + à esquerda)")
     p.add_argument("--passos", type=int, default=config.PASSOS_MEDICAO)
     p.add_argument("--aquecimento", type=int, default=config.AQUECIMENTO_PASSOS)
     p.add_argument("--realtime", action="store_true",
@@ -361,6 +432,9 @@ def argumentos(argv=None):
     p.add_argument("--passo", type=float, default=config.PASSO_S, help="passo fixo em s")
     p.add_argument("--sem-ponte", action="store_true",
                    help="não publica o estado do ego no CAN (mede só o tick, como na Etapa 1)")
+    p.add_argument("--renderizacao", choices=("desligar", "manter"), default="desligar",
+                   help="desligar: no_rendering_mode=True durante a execução (padrão); "
+                        "manter: não mexe no no_rendering_mode do servidor")
     p.add_argument("--mapa", default=config.MAPA)
     p.add_argument("--carregar-mapa", action="store_true",
                    help="faz load_world se o servidor estiver em outro mapa (padrão: recusa; "
@@ -380,6 +454,12 @@ def argumentos(argv=None):
         p.error("--passos tem que ser maior que --aquecimento (%d)" % op.aquecimento)
     if op.passo <= 0:
         p.error("--passo tem que ser positivo")
+    if op.cenario == "ccrs":
+        if not config.CCRS_VELOCIDADE_MIN_KMH <= op.velocidade <= config.CCRS_VELOCIDADE_MAX_KMH:
+            p.error("--velocidade fora da faixa do CCRs (%g a %g km/h, §8.2.2.1)" % (
+                config.CCRS_VELOCIDADE_MIN_KMH, config.CCRS_VELOCIDADE_MAX_KMH))
+        if op.sobreposicao != 100:
+            p.error("--sobreposicao: só 100 nesta etapa (a matriz de sobreposições é da Etapa 7)")
     return op
 
 
@@ -422,6 +502,8 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
         with open(op.json, "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=1)
         print("relatório: %s" % op.json)
+    if r.get("ccrs"):
+        return CODIGO_VEREDITO[r["ccrs"]["veredito"]]
     return COLISAO if r.get("colisoes", {}).get("n") else OK
 
 

@@ -175,6 +175,9 @@ def texto_resumo(rel):
         "data: %s" % rel["data"],
         "mapa: %s | passos por execução: %d (os %d primeiros fora das estatísticas) | servidor %s"
         % (rel["mapa"], rel["passos"], rel["aquecimento"], rel["servidor"]),
+        "renderização: %s (no_rendering_mode %s)" % (
+            rel.get("renderizacao", "desligar"),
+            "não alterado" if rel.get("renderizacao") == "manter" else "ligado durante as execuções"),
         "máquina (início): %s" % maquina.descrever(rel["maquina"]["inicio"]),
         "máquina (fim):    %s" % maquina.descrever(rel["maquina"]["fim"]),
         "cpu: %s | kernel %s" % (rel["maquina"]["inicio"].get("cpu"), rel["maquina"]["inicio"].get("kernel")),
@@ -210,10 +213,11 @@ def texto_resumo(rel):
     return "\n".join(linhas) + "\n"
 
 
-def medir(client, passo, passos, saida, log, bus=None, sem_ponte=False):
+def medir(client, passo, passos, saida, log, bus=None, sem_ponte=False, renderizacao="desligar"):
     resultados = []
     for cenario, tempo_real in COMBINACOES:
-        argv = ["--cenario", cenario, "--passos", str(passos), "--passo", str(passo)]
+        argv = ["--cenario", cenario, "--passos", str(passos), "--passo", str(passo),
+                "--renderizacao", renderizacao]
         if tempo_real:
             argv.append("--realtime")
         if sem_ponte:
@@ -235,6 +239,8 @@ def argumentos(argv=None):
     p.add_argument("--saida", default=config.EVIDENCIAS_ETAPA_2)
     p.add_argument("--sem-ponte", action="store_true", help="mede sem publicar no CAN (como na Etapa 1)")
     p.add_argument("--bus", choices=barramento.opcoes(), default=config.BUS_PADRAO)
+    p.add_argument("--renderizacao", choices=("desligar", "manter"), default="desligar",
+                   help="repassado ao run.py (Etapa 3: medir os dois modos)")
     p.add_argument("--host", default=config.HOST)
     p.add_argument("--porta", type=int, default=config.PORTA)
     return p.parse_args(argv)
@@ -262,11 +268,12 @@ def main(argv=None):
             print("AVISO (servidor): %s" % aviso)
         print("máquina: %s" % maquina.descrever(inicio))
         bus = barramentos.get("veiculo")
-        medicoes = [medir(client, op.passo, op.passos, op.saida, print, bus, op.sem_ponte)]
+        medicoes = [medir(client, op.passo, op.passos, op.saida, print, bus, op.sem_ponte, op.renderizacao)]
         escolhido = medicoes[0]["decisao"]["passo_escolhido_s"]
         if escolhido is not None and escolhido > op.passo:
             print("a regra pede %.0f ms: medindo de novo com esse passo..." % (escolhido * 1000))
-            medicoes.append(medir(client, escolhido, op.passos, op.saida, print, bus, op.sem_ponte))
+            medicoes.append(medir(client, escolhido, op.passos, op.saida, print, bus, op.sem_ponte,
+                                     op.renderizacao))
         fim = maquina.estado()
     except run.ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
@@ -288,6 +295,7 @@ def main(argv=None):
     rel = {
         "data": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "mapa": primeiro["mapa"],
+        "renderizacao": op.renderizacao,
         "passos": op.passos,
         "aquecimento": primeiro["aquecimento"],
         "servidor": primeiro["servidor"]["versao"],

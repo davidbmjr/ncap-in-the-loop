@@ -204,7 +204,7 @@ negativo_pytest "ponte ligada por padrão no vcan0 (mutante: main sem o barramen
     test_main_publica_no_vcan0_por_padrao tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_ponte_padrao.py"
 # revisão da Etapa 2: colisão reprova, reta suficiente, limite de velocidade no "andando"
 mutante ncap/run.py "${WORK}/run_ignora_colisao.py" \
-    '        sensor.listen(lambda e: colisoes.append((e.frame, e.other_actor.type_id)))' \
+    '        sensor.listen(lambda e: colisoes.append((e.frame, e.other_actor.id, e.other_actor.type_id)))' \
     '        sensor.listen(lambda e: None)'
 negativo_pytest "colisão reprova a execução (mutante: ignora a colisão)" run_ignora_colisao \
     "test_colisao_reprova_a_execucao test_main_colisao_sai_com_6_e_grava_o_json" \

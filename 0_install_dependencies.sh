@@ -7,7 +7,7 @@ Usage: $0 [-h|--help]
 Install all dependencies for the "Yes, CARLA CAN" platform.
 
 What this script does:
-  1. Installs system packages via apt-get (can-utils, curl, wget, libvulkan1, mesa-vulkan-drivers)
+  1. Installs system packages via apt-get (can-utils, curl, wget, libvulkan1, mesa-vulkan-drivers, ffmpeg)
   2. Checks for conda/Miniconda and offers to install it if absent
   3. Creates the '${CONDA_ENV_NAME:-n4s_env}' conda environment with Python 3.9
   4. Installs all Python packages from requirements.txt into the conda environment
@@ -47,7 +47,8 @@ sudo apt-get install -y \
     curl \
     wget \
     libvulkan1 \
-    mesa-vulkan-drivers
+    mesa-vulkan-drivers \
+    ffmpeg   # ffplay, usado pelo avtp_network/receiver.py
 
 # ------------------------------------------------------------------
 # 2. Miniconda (optional)

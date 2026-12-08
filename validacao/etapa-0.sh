@@ -161,6 +161,10 @@ chk_gitignore_diff() { # ANTES DEPOIS: nada some; o que entra é só output_stre
         > "${WORK}/gitignore_diff_$(basename "$2").txt"
     [[ -z "${removidos}" ]] && ! grep -v '^output_stream' <<< "${adicionados}" | grep -q .
 }
+chk_ffmpeg() {   # o bloco do "apt-get install" do 0_install inclui ffmpeg
+    awk '/apt-get install/ {dentro=1} dentro {print} dentro && !/\\[[:space:]]*(#.*)?$/ {dentro=0}' "$1" \
+        | sed 's/#.*//' | grep -qw ffmpeg
+}
 chk_sudo_e() {   # nenhuma linha com "sudo -E" fora de comentário
     local f linhas=""
     for f in "$@"; do linhas+="$(grep -Hn 'sudo -E' "${f}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"; done
@@ -236,6 +240,10 @@ rc=$?; tail -1 "${EVID}/pytest.txt"
 esperar "pytest tests/ passa" test ${rc} -eq 0
 esperar "teste do shutdown do CAN passa no código novo" chk_pytest_vcm "${REPO}/vehicle_controls_module.py" novo
 negativo "teste do shutdown do CAN" chk_pytest_vcm "${OLD}/vehicle_controls_module.py" antigo
+
+echo; echo "== 1b. dependências (0_install_dependencies.sh)"
+esperar "0_install instala ffmpeg (ffplay do receiver)" chk_ffmpeg 0_install_dependencies.sh
+negativo "0_install instala ffmpeg" chk_ffmpeg "${OLD}/0_install_dependencies.sh"
 
 echo; echo "== 2. sintaxe dos scripts (bash -n)"
 for f in 0_install_dependencies.sh 1_up_environment.sh 2_down_environment.sh validacao/etapa-0.sh; do

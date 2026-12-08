@@ -68,6 +68,12 @@ if [[ ! -x "${PY}" ]]; then
     echo "[FALHA] python do conda não encontrado. Rode: conda activate n4s_env (ou PYTHON=/caminho/python)"
     exit 2
 fi
+PY_VER="$("${PY}" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)"
+if [[ "${PY_VER}" != "3.9" && "${PY_VER}" != "3.10" ]]; then
+    echo "[FALHA] Python ${PY_VER:-desconhecido} em ${PY}: o projeto precisa do 3.9 ou 3.10 (carla 0.9.15)."
+    echo "        Ative o n4s_env: conda activate n4s_env  (ou PYTHON=/caminho/python3.9)"
+    exit 2
+fi
 echo "Python: ${PY} ($("${PY}" --version 2>&1))"
 
 # --- Versão de referência para os testes negativos (antes da Etapa 0) -------

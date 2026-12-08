@@ -141,3 +141,42 @@ CCRS_PARADO_KMH = 0.1         # PROPOSTA: abaixo disto, o ego parou (fim sem con
 REPETICOES_N = 5              # PROPOSTA (ROADMAP: 5 repetições)
 REPETICAO_TOL_KMH = 0.1       # PROPOSTA: = CCRS_RESOLUCAO_KMH
 REPETICAO_TOL_PASSOS = 1      # PROPOSTA
+
+# --- Radar ARS408 emulado no vcan2 (Etapa 4; ncap/radar.py) ----------------------------
+# Referência: "Standard Radar Interface - Technical Documentation", Continental Engineering
+# Services, V1.12 (10/10/2019; ARS408 SW 04.30.02), em docs_locais/ (fora do git). Os
+# valores com § ou Tab. vêm dela; os marcados PROPOSTA são escolha nossa.
+# O DBC (subconjunto transcrito, só o SensorID 0) fica FORA do git até decidir a licença:
+# em outra máquina, copie à mão para este caminho.
+DBC_RADAR = "ncap/dbc/radar.dbc"
+DBC_RADAR_ORIGINAL = "ncap/dbc/ARS40X_CAN_Database_ID0-7.dbc"  # DBC da Continental (fora do git)
+PDF_RADAR_0X201 = "ncap/dbc/radar_pdf_0x201.json"  # Tab. 11 transcrita, só para o teste (fora do git)
+# PROPOSTA: ciclo nominal da lista de objetos, dentro dos 70-80 ms da Fig. 25 (§10). Com passo
+# de 10 ms, a agenda dá intervalos de 70 e 80 ms, com média de 72.
+RADAR_CICLO_OBJETOS_MS = 72
+RADAR_CICLO_OBJETOS_FAIXA_MS = (70.0, 80.0)  # §10, Fig. 25: "70-80 msec"
+RADAR_CICLO_ESTADO_MS = 1000  # §7, §7.1, Fig. 8: 0x201 e 0x700 "once per second"
+RADAR_MAX_OBJETOS = 100       # §10.1, Tab. 40: "max. 100 Objects"
+RADAR_MEAS_COUNTER_MODULO = 65536  # §10.1, Tab. 40: volta a 0 depois de 65535
+RADAR_ALCANCE_M = 250.0       # §7.1, Tab. 11: RadarState_MaxDistanceCfg padrão 250 m
+# PROPOSTA: meia abertura em azimute. O §2 remete à "Technical Description" (fora deste PDF);
+# 50° é só o limite do filtro de azimute do 0x202 (§6.2, Tab. 5), usado como referência.
+RADAR_AZIMUTE_GRAUS = 50.0
+# PROPOSTA: radar no centro do para-choque dianteiro do ego (o §5 supõe o radar "na frente").
+RADAR_POSICAO = "centro do para-choque dianteiro do ego (bounding_box), no plano"
+# PROPOSTA: RCS fixo por tipo de ator (o emulador não calcula reflexão)
+RADAR_RCS_DBM2 = {"vehicle": 10.0, "walker": -5.0}
+# PROPOSTA: abaixo disto (m/s, velocidade do objeto sobre o solo), o objeto está parado:
+# DynProp 0x1 (stationary) se nunca andou, 0x6 (stopped) se já andou (Tab. 41).
+RADAR_PARADO_M_S = 0.5
+RADAR_INTERFACE_VERSION = 0   # PROPOSTA: o PDF não dá o valor do Obj_InterfaceVersion
+RADAR_SORT_INDEX = 1          # PROPOSTA: 0x1 "sorted by range" (Tab. 11); o corte em 100 fica com os mais perto
+RADAR_VERSAO = (4, 30, 2)     # §7.7, Tab. 24: Major/Minor/Patch = SW ARS408 04.30.02 (capa do PDF)
+RADAR_VERSAO_EXTENDED_RANGE = 0  # PROPOSTA: versão de alcance padrão (Tab. 24/25)
+RADAR_VERSAO_COUNTRY_CODE = 0    # PROPOSTA: versão internacional (Tab. 24/25)
+# Períodos no vcan2 (candump -ta, só no --realtime; ncap/periodos_radar.py).
+# PROPOSTA (plano da Etapa 4, D1): o intervalo NOMINAL (pela agenda, em passos) fica em
+# {70, 80} ms; o MEDIDO em [70 - jitter, 80 + jitter]; média = ciclo nominal ± 1 %;
+# 0 saltos de MeasCounter. O 0x201 usa a TOL_PERIODO da Etapa 2.
+TOL_RADAR = {"jitter_ms": 2.0, "media_rel": 0.01}
+EVIDENCIAS_ETAPA_4 = "validacao/evidencias/etapa-4"

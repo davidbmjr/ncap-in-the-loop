@@ -435,7 +435,7 @@ def test_main_codigo_do_veredito(tmp_path, extra, codigo):
         def shutdown(self):
             pass
 
-    rc = run.main(["--cenario", "ccrs", "--velocidade", "50", "--json", str(saida)] + extra,
+    rc = run.main(["--cenario", "ccrs", "--velocidade", "50", "--json", str(saida), "--sem-radar"] + extra,
                   fabrica_cliente=lambda h, p: Cliente(MundoCCRs()), fabrica_bus=Bus)
     assert rc == codigo
     assert json.loads(saida.read_text(encoding="utf-8"))["ccrs"]["veredito"] in ("reprovado", "inválido")

@@ -171,6 +171,20 @@ negativo_pytest "servidor já síncrono é recusado (mutante: aceita)" \
     run_aceita_sincrono "test_servidor_ja_sincrono_e_recusado_sem_mexer_em_nada test_main_servidor_sincrono_sai_com_3" \
     tests/test_ncap_run.py RUN_PATH="${WORK}/run_aceita_sincrono.py"
 
+echo; echo "== 3b. medir_desempenho: pior p99, decisão final, resumo com o estado da máquina"
+esperar "consolidar/decisao_final/texto_resumo" pytest_com tests/test_ncap_medir.py medir
+mutante ncap/medir_desempenho.py "${WORK}/medir_melhor_p99.py" \
+    '    pior = max(resultados, key=lambda r: r["tick"]["p99_ms"])' \
+    '    pior = min(resultados, key=lambda r: r["tick"]["p99_ms"])'
+negativo_pytest "decisão pelo PIOR p99 (mutante: pelo melhor)" \
+    medir_melhor_p99 "test_decisao_usa_o_pior_p99 test_acima_de_14ms_nao_decide test_decisao_final_pela_ultima_medicao test_resumo_tem_tabela_maquina_e_decisao test_resumo_sem_passo_pede_decisao" \
+    tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_melhor_p99.py"
+mutante ncap/medir_desempenho.py "${WORK}/medir_sem_aviso.py" \
+    '    if rel["maquina"]["mudancas"]:' '    if False:'
+negativo_pytest "aviso quando a máquina muda no meio (mutante: sem aviso)" \
+    medir_sem_aviso test_resumo_avisa_quando_a_maquina_muda_no_meio \
+    tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_sem_aviso.py"
+
 echo; echo "== 4. --bus vcan|valuecan"
 mutante ncap/barramento.py "${WORK}/barramento_valuecan_aberto.py" \
     '    if bus == "valuecan":' '    if False:'

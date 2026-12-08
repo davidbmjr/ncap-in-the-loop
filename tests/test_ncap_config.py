@@ -29,7 +29,9 @@ PROPOSTAS = ("TIMEOUT_S", "PASSO_S", "PASSOS_MEDICAO", "AQUECIMENTO_PASSOS", "RE
              # Etapa 4: radar
              "RADAR_CICLO_OBJETOS_MS", "RADAR_AZIMUTE_GRAUS", "RADAR_POSICAO", "RADAR_RCS_DBM2",
              "RADAR_PARADO_M_S", "RADAR_INTERFACE_VERSION", "RADAR_SORT_INDEX", "RADAR_VERSAO_EXTENDED_RANGE",
-             "RADAR_VERSAO_COUNTRY_CODE", "TOL_RADAR")
+             "RADAR_VERSAO_COUNTRY_CODE", "TOL_RADAR",
+             # fix/light-state
+             "PERIODO_LEITURA_LUZES_MS")
 # Etapa 4: constantes do radar que vêm do PDF (citam a seção ou a tabela na mesma linha)
 DO_PDF_RADAR = ("RADAR_CICLO_OBJETOS_FAIXA_MS", "RADAR_CICLO_ESTADO_MS", "RADAR_MAX_OBJETOS",
                 "RADAR_MEAS_COUNTER_MODULO", "RADAR_ALCANCE_M", "RADAR_VERSAO")

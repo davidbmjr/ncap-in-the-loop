@@ -256,18 +256,40 @@ def test_estado_do_ego_vira_quadros_iso(db):
     assert d[0x150]["Gear"] == 3 and d[0x150]["LightState"] == 0b1000
 
 
-def test_luzes_so_sao_lidas_quando_o_0x150_sai(db):
+def test_luzes_so_sao_lidas_a_cada_periodo_de_leitura(db):
+    """fix/light-state: o get_light_state (RPC, picos de ~9 ms) só a cada PERIODO_LEITURA_LUZES_MS
+    (1 s, PROPOSTA); o 0x150 continua saindo a cada 100 ms, repetindo o último valor lido."""
+    assert config.PERIODO_LEITURA_LUZES_MS == 1000
     p = nova(db)
     ego = Ego()
     p.preparar(ego)
-    for _ in range(30):
+    for _ in range(201):
         p.atualizar(ego)
         p.enviar()
-    assert ego.chamadas["get_light_state"] == 3        # j = 0, 10, 20
-    assert ego.chamadas["get_velocity"] == 30
+    assert ego.chamadas["get_light_state"] == 3        # j = 0, 100, 200
+    assert ego.chamadas["get_velocity"] == 201
     r = p.resumo()
     assert r["getters"]["get_light_state"]["n"] == 3
-    assert r["quadros"]["0x110"] == 30 and r["quadros"]["0x150"] == 3
+    assert r["quadros"]["0x110"] == 201 and r["quadros"]["0x150"] == 21
+    assert r["luzes"] == {"periodo_leitura_ms": 1000, "leituras": 3, "repeticoes": 18}
+
+
+def test_luzes_repetem_o_ultimo_valor_e_mudanca_aparece_na_leitura_seguinte(db):
+    p = nova(db)
+    ego = Ego(luzes=0b1000)
+    p.preparar(ego)
+    vistos = []
+    for j in range(201):
+        if j == 50:
+            ego.luzes = 0b0001                         # muda entre duas leituras
+        p.atualizar(ego)
+        d = decodificar(db, p.pendentes)
+        if 0x150 in d:
+            vistos.append((j, d[0x150]["LightState"]))
+        p.enviar()
+    assert [j for j, _ in vistos] == list(range(0, 201, 10))      # o 0x150 não perde ciclo
+    assert all(v == 0b1000 for j, v in vistos if j < 100)         # repete o lido em j = 0
+    assert all(v == 0b0001 for j, v in vistos if j >= 100)        # a mudança entra em j = 100
 
 
 # --- envio ---------------------------------------------------------------------------------

@@ -84,6 +84,13 @@ DBC_VEICULO = "ncap/dbc/veiculo.dbc"
 # PROPOSTA: a escolha do perfil P01 (o DBC traz [0|14]).
 CONTADOR_MAX = 14
 
+# Leitura das luzes (LightState do 0x150, fix/light-state). O get_light_state é RPC (~0,2 ms,
+# com picos de 9,4 ms na D1 da Etapa 4): a ponte só o chama a cada este período e repete o
+# último valor nos 0x150 do meio (que continuam saindo a cada 100 ms, como no DBC).
+# PROPOSTA: 1 s; uma mudança nas luzes chega ao CAN com até 1 s de atraso (nos cenários NCAP
+# ninguém muda as luzes).
+PERIODO_LEITURA_LUZES_MS = 1000
+
 # Critério do laço completo (envio + tick + leitura + codificação), por execução.
 # PROPOSTA (plano da Etapa 2, D1): p99 < 7 ms (a REGRA_PASSO aplicada ao laço);
 # laços acima do passo <= 0,1 % das amostras; máximo < 2 passos; no --realtime,

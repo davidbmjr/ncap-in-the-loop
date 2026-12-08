@@ -29,6 +29,7 @@ class CANTrafficDisplay:
         self._lock = threading.Lock()
         self._active = False
         self._font = None
+        self._fonts = {}
         self._bus = None
 
         try:
@@ -65,16 +66,18 @@ class CANTrafficDisplay:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _init_font(self):
-        if self._font is not None:
-            return
-        fonts = [x for x in pygame.font.get_fonts() if "mono" in x]
-        preferred = "ubuntumono"
-        name = preferred if preferred in fonts else (fonts[0] if fonts else None)
-        if name:
-            self._font = pygame.font.Font(pygame.font.match_font(name), 18)
-        else:
-            self._font = pygame.font.Font(pygame.font.get_default_font(), 17)
+    def _init_font(self, escala=1.0):
+        """Fonte do painel no tamanho da escala (F2: 100% / 75% / 50%)."""
+        tamanho = max(8, int(round(18 * escala)))
+        if tamanho not in self._fonts:
+            fonts = [x for x in pygame.font.get_fonts() if "mono" in x]
+            preferred = "ubuntumono"
+            name = preferred if preferred in fonts else (fonts[0] if fonts else None)
+            if name:
+                self._fonts[tamanho] = pygame.font.Font(pygame.font.match_font(name), tamanho)
+            else:
+                self._fonts[tamanho] = pygame.font.Font(pygame.font.get_default_font(), tamanho)
+        self._font = self._fonts[tamanho]
 
     # ------------------------------------------------------------------
     # Public API
@@ -87,13 +90,16 @@ class CANTrafficDisplay:
         if hasattr(self, "_thread"):
             self._thread.join(timeout=2.0)
 
-    def render(self, display: pygame.Surface):
-        self._init_font()
+    def render(self, display: pygame.Surface, escala: float = 1.0):
+        """Desenha o painel; ESCALA (F2) reduz largura, fonte e linhas."""
+        self._init_font(escala)
+        panel_w = int(round(self.PANEL_WIDTH * escala))
+        line_h = max(8, int(round(self.LINE_HEIGHT * escala)))
         screen_w, screen_h = display.get_size()
-        panel_x = screen_w - self.PANEL_WIDTH
+        panel_x = screen_w - panel_w
 
         # Semi-transparent background
-        bg = pygame.Surface((self.PANEL_WIDTH, screen_h), pygame.SRCALPHA)
+        bg = pygame.Surface((panel_w, screen_h), pygame.SRCALPHA)
         bg.fill((*self.COLOR_BG, 140))
         display.blit(bg, (panel_x, 0))
 
@@ -104,7 +110,7 @@ class CANTrafficDisplay:
         )
         display.blit(header_surf, (panel_x + self.PADDING, self.PADDING))
 
-        divider_y = self.PADDING + self.LINE_HEIGHT + 2
+        divider_y = self.PADDING + line_h + 2
         pygame.draw.line(
             display,
             self.COLOR_DIVIDER,
@@ -122,8 +128,8 @@ class CANTrafficDisplay:
 
         y = divider_y + 4
         for line in reversed(snapshot):
-            if y + self.LINE_HEIGHT > screen_h:
+            if y + line_h > screen_h:
                 break
             surf = self._font.render(line, True, self.COLOR_TEXT)
             display.blit(surf, (panel_x + self.PADDING, y))
-            y += self.LINE_HEIGHT
+            y += line_h

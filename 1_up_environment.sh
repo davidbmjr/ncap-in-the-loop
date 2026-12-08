@@ -6,6 +6,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DBC_PATH="${DBC_PATH:-data/carla.dbc}"
 VCAN_INTERFACE="${VCAN_INTERFACE:-vcan0}"
 MAP="${MAP:-}"
+AVTP_CAPTURE="${AVTP_CAPTURE:-0}"
+MODULE_CHECK_SECONDS="${MODULE_CHECK_SECONDS:-5}"
 AVTP_DIR="${SCRIPT_DIR}/avtp_network"
 
 usage() {
@@ -22,6 +24,7 @@ What this script does:
   4. Waits 5 seconds for CARLA to initialise
   5. Starts the CARLA client module (spawns the vehicle and sensors)
   6. Starts the vehicle controls module (translates vehicle state into CAN frames)
+  The output of both modules goes to logs/carla_client.log and logs/vehicle_controls.log
 
 Options:
   -h, --help      Show this help message and exit
@@ -33,11 +36,15 @@ Options:
 
 Environment variables:
   CARLA_FOLDER_NAME     Directory where CARLA is installed (default: carla-0-9-15)
-  CONDA_ENV_NAME        Conda environment to use (default: n4s_env)
+  CONDA_ENV_NAME        Conda environment that must be active (default: n4s_env)
   DBC_PATH              DBC file path, overridden by --dbc if provided
   VCAN_INTERFACE        Virtual CAN interface name, overridden by --vcan if provided (default: vcan0)
   MAP                   CARLA map name, overridden by --map if provided
   VK_ICD_FILENAMES      Force a specific Vulkan ICD file (skips auto-detection)
+  MODULE_CHECK_SECONDS  Seconds to wait before checking that both modules are still
+                        running (default: 5)
+  AVTP_CAPTURE          1 = record AVTP traffic to avtp_capture_*.pcap (default: 0, off;
+                        each file can exceed 1.5 GB)
 EOF
 }
 
@@ -52,23 +59,27 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Exporta o diretório do projeto para o PYTHONPATH (preservado pelo sudo -E)---- para evitar problemas com importaco de modulos
+# Exporta o diretório do projeto para o PYTHONPATH (preservado pelo sudo via SUDO_ENV) para evitar problemas com importação de módulos
 export PYTHONPATH="${SCRIPT_DIR}:${PYTHONPATH:-}"
 
-# Resolve Conda Python binary dynamically (no hardcoded user paths)
-if [[ -n "${CONDA_PREFIX}" && "${CONDA_DEFAULT_ENV}" == "${CONDA_ENV_NAME}" ]]; then
-    PYTHON_EXEC="${CONDA_PREFIX}/bin/python"
-else
-    # Fallback search via conda environment list
-    PYTHON_EXEC=$(conda env list 2>/dev/null | grep -E "^${CONDA_ENV_NAME}[[:space:]]" | awk '{print $NF"/bin/python"}')
-fi
+# O Ubuntu 26.04 usa o sudo-rs, que ignora o -E: preserva só as variáveis necessárias.
+# CARLA_WIN_*/CONTROLS_WIN_*: tamanho e monitor das janelas (gui/layout.py)
+SUDO_ENV="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR"
+SUDO_ENV+=",CARLA_WIN_SCALE,CARLA_WIN_DISPLAY,CONTROLS_WIN_SCALE,CONTROLS_WIN_DISPLAY"
 
-# Fallback to system python if Conda is not active or environment not found
-if [[ -z "${PYTHON_EXEC}" || ! -f "${PYTHON_EXEC}" ]]; then
-    PYTHON_EXEC=$(which python)
+# Exige o ambiente conda ativo: o python do sistema (3.14) não tem o pacote carla 0.9.15.
+if [[ "${CONDA_DEFAULT_ENV:-}" != "${CONDA_ENV_NAME}" || ! -x "${CONDA_PREFIX:-}/bin/python" ]]; then
+    echo "ERRO: o ambiente conda '${CONDA_ENV_NAME}' não está ativo (ativo: '${CONDA_DEFAULT_ENV:-nenhum}')." >&2
+    echo "      Rode: conda activate ${CONDA_ENV_NAME}  e execute este script de novo." >&2
+    exit 1
 fi
+PYTHON_EXEC="${CONDA_PREFIX}/bin/python"
 
 echo "Using Python binary: ${PYTHON_EXEC}"
+
+# Saída do servidor e dos módulos em logs/ (pasta ignorada pelo git)
+LOG_DIR="${SCRIPT_DIR}/logs"
+mkdir -p "${LOG_DIR}"
 
 
 
@@ -89,10 +100,23 @@ fi
 
 # Start CARLA simulator in the background
 echo "Starting CARLA simulator..."
-./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound 2>/dev/null &
+# stdout e stderr vão para o log: senão o servidor prende o terminal (e um
+# "| tee" nunca termina, porque o servidor continua com o pipe aberto).
+echo "  (log: logs/carla_server.log)"
+./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound \
+    > "${LOG_DIR}/carla_server.log" 2>&1 &
 
 echo "Setting up AVTP virtual network..."
-sudo bash "${AVTP_DIR}/setup.sh" --capture
+# Remove a ponta veth-s que tiver sobrado de uma sessão interrompida
+# (senão o setup.sh falha com "RTNETLINK answers: File exists").
+sudo ip link delete veth-s 2>/dev/null || true
+# Captura AVTP (tcpdump em .pcap) só com AVTP_CAPTURE=1: cada arquivo pode passar de 1,5 GB.
+AVTP_SETUP_ARGS=()
+if [[ "${AVTP_CAPTURE}" == "1" ]]; then
+    echo "AVTP_CAPTURE=1: gravando o tráfego AVTP em avtp_capture_*.pcap"
+    AVTP_SETUP_ARGS+=(--capture)
+fi
+sudo bash "${AVTP_DIR}/setup.sh" "${AVTP_SETUP_ARGS[@]}"
 
 # 3. Mover a ponta veth-s para o Host (permite ao CARLA rodar no Host com acesso ao AVTP L2)
 echo "Exposing AVTP sender interface to Host..."
@@ -113,7 +137,7 @@ sudo ip link set up "${VCAN_INTERFACE}" 2>/dev/null || true
 # Frames sent on vcan1 are forwarded to vcan0 and marked 'R' (received) by candump,
 # while frames sent directly on vcan0 are marked 'T' (transmitted).
 echo "Setting up attacker CAN bus and can-gw bridge..."
-sudo ip link add dev vcan1 type vcan
+sudo ip link add dev vcan1 type vcan 2>/dev/null || true
 sudo ip link set up vcan1
 sudo cangw -A -s vcan1 -d "${VCAN_INTERFACE}" -e 2>/dev/null || true
 sudo cangw -A -s "${VCAN_INTERFACE}" -d vcan1 -e 2>/dev/null || true
@@ -132,7 +156,7 @@ if [[ -n "${MAP}" ]]; then
     CLIENT_ARGS+=(--map "${MAP}")
 fi
 
-# Executar os módulos Python no Host com sudo -E (Acesso a vcan0 + veth-s Socket RAW + localhost)
+# Executar os módulos Python no Host com sudo ${SUDO_ENV} (Acesso a vcan0 + veth-s Socket RAW + localhost)
 echo ""
 echo "======================================================================"
 echo " INFRAESTRUTURA DE REDE E CARLA PRONTOS!"
@@ -141,16 +165,49 @@ echo ""
 echo "   xhost +local:sudo "
 echo ""
 echo ""
-echo "   sudo -E DISPLAY=\$DISPLAY PYTHONPATH=. ip netns exec receiver \"\$CONDA_PREFIX/bin/python\" avtp_network/receiver.py -i veth-r -o ."
+echo "   PYTHONPATH=. sudo ${SUDO_ENV} ip netns exec receiver \"\$CONDA_PREFIX/bin/python\" avtp_network/receiver.py -i veth-r -o logs/"
 echo ""
 echo "======================================================================"
 read -p "Pressione [ENTER] AQUI após iniciar o receiver para subir os clientes do CARLA..."
 
-# Executar os módulos Python no Host
-echo "Starting CARLA client module..."
-sudo -E "${PYTHON_EXEC}" "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" &
+# Executar os módulos Python no Host.
+# A saída de cada módulo vai para logs/ (o log da câmera imprime uma linha por quadro);
+# -u deixa o python sem buffer, para o log aparecer na hora.
+echo "Starting CARLA client module... (log: logs/carla_client.log)"
+sudo ${SUDO_ENV} "${PYTHON_EXEC}" -u "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" \
+    > "${LOG_DIR}/carla_client.log" 2>&1 &
+CLIENT_PID=$!
 
-echo "Starting vehicle controls module..."
-sudo "${PYTHON_EXEC}" "${SCRIPT_DIR}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${VCAN_INTERFACE}" &
+echo "Starting vehicle controls module... (log: logs/vehicle_controls.log)"
+sudo ${SUDO_ENV} "${PYTHON_EXEC}" -u "${SCRIPT_DIR}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${VCAN_INTERFACE}" \
+    > "${LOG_DIR}/vehicle_controls.log" 2>&1 &
+CONTROLS_PID=$!
+
+# Confere se os módulos continuam de pé (ex.: --map com nome errado derruba o
+# cliente logo depois de subir). O PID é o do sudo, que sai junto com o python.
+# Usa ps (e não kill -0): o sudo roda como root e o kill -0 do usuário daria EPERM.
+modulo_vivo() {
+    local estado
+    estado=$(ps -o stat= -p "$1" 2>/dev/null) && [[ -n "${estado}" && "${estado}" != Z* ]]
+}
+echo "Conferindo os módulos em ${MODULE_CHECK_SECONDS} s..."
+sleep "${MODULE_CHECK_SECONDS}"
+MODULO_MORTO=0
+for modulo in "CARLA_client_module:${CLIENT_PID}:carla_client.log" \
+              "vehicle_controls_module:${CONTROLS_PID}:vehicle_controls.log"; do
+    IFS=: read -r nome pid arquivo <<< "${modulo}"
+    if ! modulo_vivo "${pid}"; then
+        echo "ERRO: ${nome} encerrou; veja logs/${arquivo}" >&2
+        echo "----- últimas linhas de logs/${arquivo} -----" >&2
+        tail -n 10 "${LOG_DIR}/${arquivo}" >&2
+        echo "---------------------------------------------" >&2
+        MODULO_MORTO=1
+    fi
+done
+if [[ ${MODULO_MORTO} -ne 0 ]]; then
+    echo "O ambiente NÃO está completo. Rode ./2_down_environment.sh para limpar." >&2
+    exit 1
+fi
 
 echo "Environment is completely up!"
+echo "Para acompanhar os módulos: tail -f logs/carla_client.log logs/vehicle_controls.log"

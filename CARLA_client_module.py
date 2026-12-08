@@ -29,24 +29,46 @@ try:
 except IndexError:
     pass
 
-import tkinter as tk
-
 import carla
 import pygame
 
 from can_network.network import CAN_Network, VCAN_CHANNEL
 from gui import CANTrafficDisplay, HUD, KeyboardControl, World
+from gui.layout import escala_env, monitor_env, tamanho_janela
+
+# Janela do CARLA: fração do monitor escolhido (padrão: 85% do principal)
+CARLA_WIN_SCALE_PADRAO = 0.85
+
+
+def _cleanup_step(name, func):
+    """Roda um passo da limpeza sem deixar uma exceção pular os seguintes."""
+    try:
+        func()
+    except Exception as err:
+        print(f"[cleanup] {name} falhou: {err!r}")
+
+
+def _sigterm_handler(signum, frame):
+    """SIGTERM: sai uma vez só. Os sinais seguintes são ignorados.
+
+    Com o sudo-rs há dois processos sudo repassando o mesmo SIGTERM; um segundo
+    SystemExit no meio do finally pulava o shutdown do barramento CAN.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(0)
 
 
 def game_loop(args):
     pygame.init()
     pygame.font.init()
 
-    root = tk.Tk()
-    width = root.winfo_screenwidth()
-    height = root.winfo_screenheight()
-    root.destroy()
-    print(f"width: {width}, height: {height}")
+    # Tamanho do monitor (não da área de trabalho total, que soma os monitores)
+    monitores = pygame.display.get_desktop_sizes()
+    monitor = monitor_env("CARLA_WIN_DISPLAY", len(monitores))
+    width, height = tamanho_janela(
+        monitores, escala_env("CARLA_WIN_SCALE", CARLA_WIN_SCALE_PADRAO), monitor
+    )
+    print(f"monitores: {monitores}; janela do CARLA: {width}x{height} no monitor {monitor}")
 
     world = None
     original_settings = None
@@ -90,12 +112,12 @@ def game_loop(args):
             )
 
         display = pygame.display.set_mode(
-            (width / 2, height / 2), pygame.HWSURFACE | pygame.DOUBLEBUF
+            (width, height), pygame.HWSURFACE | pygame.DOUBLEBUF, display=monitor
         )
         display.fill((0, 0, 0))
         pygame.display.flip()
 
-        hud = HUD(width / 2, height / 2)
+        hud = HUD(width, height)
         world = World(sim_world, hud, args, can_bus)
         controller = KeyboardControl(world, args.autopilot)
 
@@ -113,46 +135,41 @@ def game_loop(args):
                 return
             world.tick(clock)
             world.render(display)
-            can_display.render(display)
+            # F2: tráfego CAN e F3: miniatura da câmera (100% / 75% / 50% / oculto)
+            if hud.painel_can.visivel:
+                can_display.render(display, escala=hud.painel_can.escala)
             # Render PiP last so it sits above all other overlays.
-            
-            if world.rgb_camera_sensor is not None:
-
+            if world.rgb_camera_sensor is not None and hud.painel_camera.visivel:
+                escala_pip = hud.painel_camera.escala
                 disp_w, disp_h = display.get_size()
-              
-                pip_w = world.rgb_camera_sensor.DISPLAY_WIDTH
-                pip_h = world.rgb_camera_sensor.DISPLAY_HEIGHT
+                pip_w = int(world.rgb_camera_sensor.DISPLAY_WIDTH * escala_pip)
+                pip_h = int(world.rgb_camera_sensor.DISPLAY_HEIGHT * escala_pip)
                 world.rgb_camera_sensor.render(
-                    display, pos=(disp_w - pip_w - 10, disp_h - pip_h - 10)
+                    display, pos=(disp_w - pip_w - 10, disp_h - pip_h - 10), escala=escala_pip
                 )
             pygame.display.flip()
 
     finally:
+        # Cada passo da limpeza é protegido: uma falha (ou um sinal no meio) não pode
+        # pular os seguintes, em especial o shutdown do barramento CAN.
         # Stop CARLA sensor streams first so the server can close sessions cleanly
         # before any other teardown that might talk to the server or tear down the
         # CAN interface.
         if world is not None:
-            try:
-                world.destroy()
-            except Exception:
-                pass
+            _cleanup_step("world.destroy", world.destroy)
 
-        can_display.stop()
-        can_bus.bus.shutdown()
+        _cleanup_step("can_display.stop", can_display.stop)
+        _cleanup_step("can_bus.bus.shutdown", can_bus.bus.shutdown)
 
-        try:
-            if original_settings:
-                sim_world.apply_settings(original_settings)
-        except Exception:
-            pass
+        if original_settings:
+            _cleanup_step("apply_settings", lambda: sim_world.apply_settings(original_settings))
 
-        try:
+        def _stop_recorder():
             if world and world.recording_enabled:
                 client.stop_recorder()
-        except Exception:
-            pass
 
-        pygame.quit()
+        _cleanup_step("stop_recorder", _stop_recorder)
+        _cleanup_step("pygame.quit", pygame.quit)
 
 
 def main():
@@ -236,7 +253,7 @@ def main():
 
     print(__doc__)
 
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGTERM, _sigterm_handler)
 
     try:
         game_loop(args)

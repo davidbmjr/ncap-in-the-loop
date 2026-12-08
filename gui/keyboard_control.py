@@ -1,7 +1,5 @@
 import carla
 
-from can_network.network import CAN_Network
-
 try:
     import pygame
     from pygame.locals import (
@@ -13,6 +11,9 @@ try:
         K_EQUALS,
         K_ESCAPE,
         K_F1,
+        K_F2,
+        K_F3,
+        K_F4,
         K_LEFT,
         K_MINUS,
         K_RIGHT,
@@ -47,7 +48,6 @@ class KeyboardControl(object):
     """Class that handles keyboard input."""
 
     def __init__(self, world, start_in_autopilot):
-        self._can = CAN_Network()
         self._autopilot_enabled = start_in_autopilot
         self._ackermann_enabled = False
         self._ackermann_reverse = 1
@@ -66,6 +66,7 @@ class KeyboardControl(object):
             raise NotImplementedError("Actor type not supported")
 
         self._steer_cache = 0.0
+        self._estado_notificado = {}
         world.hud.notification("Press 'H' or '?' for help.", seconds=4.0)
 
     def parse_events(self, client, world, clock, sync_mode, can_network):
@@ -82,8 +83,16 @@ class KeyboardControl(object):
                         world.player.set_autopilot(True)
                     else:
                         world.restart()
+                # F1/F2/F3: 100% -> 75% -> 50% -> oculto, com notificação no HUD
                 elif event.key == K_F1:
-                    world.hud.toggle_info()
+                    world.hud.ciclar_painel(world.hud.painel_info)
+                elif event.key == K_F2:
+                    world.hud.ciclar_painel(world.hud.painel_can)
+                elif event.key == K_F3:
+                    world.hud.ciclar_painel(world.hud.painel_camera)
+                # F4: FOV da câmera principal 90 -> 110 -> 130 -> 90 graus
+                elif event.key == K_F4:
+                    world.camera_manager.proximo_fov()
                 elif event.key == K_v and pygame.key.get_mods() & KMOD_SHIFT:
                     world.next_map_layer(reverse=True)
                 elif event.key == K_v:
@@ -225,19 +234,24 @@ class KeyboardControl(object):
                     except Exception:
                         pass
 
-                world.hud.notification(
-                    "%s Transmission"
-                    % ("Manual" if self._control.manual_gear_shift else "Automatic")
+                # Câmbio e luzes: notifica só quando o estado muda. Antes, essas
+                # mensagens eram enviadas a cada quadro e apagavam qualquer outra
+                # notificação (clima, câmera AVTP, F1-F4...).
+                transmissao = "%s Transmission" % (
+                    "Manual" if self._control.manual_gear_shift else "Automatic"
                 )
-
                 if not self._lights & carla.VehicleLightState.Position:
-                    world.hud.notification("Position lights")
+                    luzes = "Position lights"
                 else:
-                    world.hud.notification("Low beam lights")
+                    luzes = "Low beam lights"
                 if self._lights & carla.VehicleLightState.LowBeam:
-                    world.hud.notification("Fog lights")
+                    luzes = "Fog lights"
                 if self._lights & carla.VehicleLightState.Fog:
-                    world.hud.notification("Lights off")
+                    luzes = "Lights off"
+                for chave, texto in (("transmissao", transmissao), ("luzes", luzes)):
+                    if self._estado_notificado.get(chave) != texto:
+                        self._estado_notificado[chave] = texto
+                        world.hud.notification(texto)
 
                 current_lights = can_network.current_lights
 

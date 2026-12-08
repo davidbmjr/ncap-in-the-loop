@@ -1,9 +1,44 @@
-"""Pytest session configuration — installs a carla stub so tests run without a live CARLA server."""
+"""Pytest session configuration — installs a carla stub so tests run without a live CARLA server.
+
+Marcador "carla" (Etapa 1): testes de integração que precisam do servidor do
+CARLA em localhost:2000 e do vcan. Rodam só com "pytest -m carla"; nesse caso
+o carla real é importado e o stub não é instalado. Sem o -m carla, esses
+testes são pulados e o resto usa o stub.
+"""
+import re
 import sys
 from unittest.mock import MagicMock
 
-# carla requires a live CARLA server; replace it with a stub for testing.
-if "carla" not in sys.modules:
+import pytest
+
+
+def _pede_carla(config):
+    expr = config.getoption("markexpr") or ""
+    return re.search(r"(?<!not )\bcarla\b", expr) is not None
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "carla: precisa do servidor do CARLA (localhost:2000) e do vcan; rode com pytest -m carla")
+    if _pede_carla(config):
+        import carla  # noqa: F401  (o real: falha aqui se o pacote não existir)
+    else:
+        _instalar_stub()
+
+
+def pytest_collection_modifyitems(config, items):
+    if _pede_carla(config):
+        return
+    pular = pytest.mark.skip(reason="precisa do CARLA: rode com pytest -m carla")
+    for item in items:
+        if "carla" in item.keywords:
+            item.add_marker(pular)
+
+
+def _instalar_stub():
+    """carla requires a live CARLA server; replace it with a stub for testing."""
+    if "carla" in sys.modules:
+        return
     _carla_stub = MagicMock(name="carla_stub")
     # VehicleLightState: callable returns the integer value; attributes are the flag constants.
     _carla_stub.VehicleLightState = MagicMock(side_effect=int)

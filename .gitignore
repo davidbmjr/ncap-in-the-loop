@@ -185,3 +185,14 @@ candump*
 *.pcap
 
 output_stream*
+
+# documentação de trabalho (versionar no final)
+*.md
+validacao/evidencias/
+
+# fora do versionamento por enquanto
+logs/
+ncap/dbc/ARS40X_CAN_Database*.dbc
+
+# HOME só do servidor do CARLA no ncap/up_ncap.sh (Engine.ini gerado e caches; Etapa 2, D4)
+.carla_home/

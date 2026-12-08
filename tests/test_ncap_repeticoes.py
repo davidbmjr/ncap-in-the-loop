@@ -1,0 +1,149 @@
+"""ncap/repeticoes.py: N execuções do CCRs e o critério "mesmo resultado" (Pronto quando da Etapa 3).
+
+REPETICOES_PATH aponta para outra versão (mutantes do validacao/etapa-3.sh).
+"""
+import json
+
+import pytest
+
+from carregar_ncap import carregar
+
+rep = carregar("repeticoes", "REPETICOES_PATH")
+config = rep.config
+
+
+def resultado(veredito="reprovado", v=50.5, passo=713, cheia=None):
+    imp = None if v is None else {"v_impacto_kmh": v, "passo": passo, "frame": 1000 + passo}
+    if cheia is None:
+        cheia = imp is not None and 50.0 <= v <= 51.0
+    return {"ccrs": {"veredito": veredito, "velocidade_kmh": 50.0, "impacto": imp,
+                     "impacto_velocidade_cheia": cheia, "motivos": []}}
+
+
+def test_cinco_iguais_reprovados_em_velocidade_cheia_e_pronto():
+    c = rep.comparar([resultado() for _ in range(5)], 50.0)
+    assert c["consistente"] and c["pronto"] and c["problemas"] == []
+    assert c["mediana_v_impacto_kmh"] == 50.5 and c["mediana_passo"] == 713
+
+
+def test_diferenca_dentro_da_tolerancia_e_consistente():
+    rs = [resultado(v=50.5 + d, passo=713 + p) for d, p in ((0, 0), (0.05, 1), (-0.1, -1), (0.1, 0), (0, 1))]
+    assert rep.comparar(rs, 50.0)["consistente"]
+
+
+def test_veredito_diferente_nao_e_consistente():
+    rs = [resultado() for _ in range(4)] + [resultado("inválido")]
+    c = rep.comparar(rs, 50.0)
+    assert not c["consistente"] and not c["pronto"] and any("veredito" in p for p in c["problemas"])
+
+
+def test_v_impacto_longe_da_mediana_nao_e_consistente():
+    rs = [resultado() for _ in range(4)] + [resultado(v=50.75)]
+    c = rep.comparar(rs, 50.0)
+    assert not c["consistente"] and any("V_impact" in p for p in c["problemas"])
+
+
+def test_passo_longe_da_mediana_nao_e_consistente():
+    rs = [resultado() for _ in range(4)] + [resultado(passo=716)]
+    c = rep.comparar(rs, 50.0)
+    assert not c["consistente"] and any("passo" in p for p in c["problemas"])
+
+
+def test_reprovado_com_reducao_de_velocidade_nao_e_pronto():
+    """Consistente, mas o impacto não foi em velocidade cheia: não serve de "Pronto quando"."""
+    rs = [resultado(v=42.0) for _ in range(5)]
+    c = rep.comparar(rs, 50.0)
+    assert c["consistente"] and not c["pronto"] and any("velocidade cheia" in p for p in c["problemas"])
+
+
+def test_aprovado_consistente_nao_e_pronto():
+    c = rep.comparar([resultado("aprovado", v=None) for _ in range(5)], 50.0)
+    assert c["consistente"] and not c["pronto"]
+
+
+def test_execucao_sem_json_nao_e_consistente():
+    c = rep.comparar([resultado(), None, resultado(), resultado(), resultado()], 50.0)
+    assert not c["consistente"] and not c["pronto"]
+
+
+def test_poucas_repeticoes_nao_e_pronto():
+    c = rep.comparar([resultado() for _ in range(3)], 50.0, n_exigido=5)
+    assert not c["pronto"]
+
+
+# --- laço completo, com execução e conferência de sobras falsas --------------------------------
+
+def test_repetir_grava_evidencia_e_sai_com_0(tmp_path):
+    chamadas = []
+
+    def executar(i, arq):
+        chamadas.append(arq)
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump(resultado(passo=713 + i % 2), f)
+        return 7
+
+    rc = rep.repetir(50.0, 5, str(tmp_path), executar=executar, sobras=lambda: [], log=lambda *a: None)
+    assert rc == 0 and len(chamadas) == 5
+    resumo = json.loads((tmp_path / "repeticoes-ccrs-50kmh.json").read_text(encoding="utf-8"))
+    assert resumo["pronto"] and len(resumo["execucoes"]) == 5
+    assert resumo["criterio"]["tol_kmh"] == config.REPETICAO_TOL_KMH
+
+
+def test_resumo_registra_o_tempo_no_ar_do_servidor(tmp_path):
+    def executar(i, arq):
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump(resultado(), f)
+        return 7
+
+    u0 = {"pid": 1, "no_ar_s": 30, "cpu_media_pct": 200.0, "cpu_s": 60}
+    u1 = dict(u0, no_ar_s=120)
+    usos = iter([u0, u1])
+    rep.repetir(50.0, 2, str(tmp_path), executar=executar, sobras=lambda: [], log=lambda *a: None,
+                uso_servidor=lambda: next(usos))
+    resumo = json.loads((tmp_path / "repeticoes-ccrs-50kmh.json").read_text(encoding="utf-8"))
+    assert resumo["servidor_uso"] == {"inicio": u0, "fim": u1}
+
+
+def test_sobra_de_ator_para_antes_da_repeticao(tmp_path):
+    n = []
+
+    def executar(i, arq):
+        n.append(i)
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump(resultado(), f)
+        return 7
+
+    sobras = iter([[], ["vehicle.lincoln.mkz_2020 (id 31)"]])
+    rc = rep.repetir(50.0, 5, str(tmp_path), executar=executar, sobras=lambda: next(sobras),
+                     log=lambda *a: None)
+    assert rc == 1 and n == [0]
+
+
+def test_codigo_inesperado_do_run_para(tmp_path):
+    rc = rep.repetir(50.0, 5, str(tmp_path), executar=lambda i, arq: 3, sobras=lambda: [],
+                     log=lambda *a: None)
+    assert rc == 1
+
+
+def test_divergencia_sai_com_1(tmp_path):
+    def executar(i, arq):
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump(resultado(v=50.5 if i else 50.9), f)
+        return 7
+
+    assert rep.repetir(50.0, 5, str(tmp_path), executar=executar, sobras=lambda: [], log=lambda *a: None) == 1
+
+
+def test_comando_do_run():
+    cmd = rep.comando_run(50.0, "/x/r.json", ["--renderizacao", "manter"])
+    assert cmd[1:4] == ["-m", "ncap.run", "--cenario"] and "ccrs" in cmd
+    assert cmd[cmd.index("--velocidade") + 1] == "50" and cmd[cmd.index("--json") + 1] == "/x/r.json"
+    assert cmd[-2:] == ["--renderizacao", "manter"]
+
+
+def test_argumentos_padrao():
+    op = rep.argumentos([])
+    assert op.n == config.REPETICOES_N and op.velocidade == config.CCRS_VELOCIDADE_PADRAO_KMH
+    assert op.saida == config.EVIDENCIAS_ETAPA_3
+    with pytest.raises(SystemExit):
+        rep.argumentos(["--n", "1"])

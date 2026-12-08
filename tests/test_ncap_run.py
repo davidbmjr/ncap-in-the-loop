@@ -1,0 +1,343 @@
+"""ncap/run.py com cliente, mundo e atores falsos (sem CARLA).
+
+O ponto central: as configurações originais do mundo SEMPRE voltam no fim,
+também no Ctrl+C, no SIGTERM e quando destruir o ego falha. RUN_PATH aponta
+para outra versão do run.py (o validacao/etapa-1.sh usa mutantes).
+"""
+import copy
+import json
+import signal
+from types import SimpleNamespace
+
+import pytest
+
+from carregar_ncap import carregar
+from ncap import barramento
+
+run = carregar("run", "RUN_PATH")
+
+
+# --- falsos ---------------------------------------------------------------------------
+
+class Settings:
+    def __init__(self, synchronous_mode=False, fixed_delta_seconds=None, no_rendering_mode=False):
+        self.synchronous_mode = synchronous_mode
+        self.fixed_delta_seconds = fixed_delta_seconds
+        self.no_rendering_mode = no_rendering_mode
+
+    def tupla(self):
+        return (self.synchronous_mode, self.fixed_delta_seconds, self.no_rendering_mode)
+
+
+class Vetor:
+    def __init__(self, x=0.0, y=0.0, z=0.0):
+        self.x, self.y, self.z = x, y, z
+
+    def distance(self, outro):
+        return ((self.x - outro.x) ** 2 + (self.y - outro.y) ** 2 + (self.z - outro.z) ** 2) ** 0.5
+
+
+class Waypoint:
+    def __init__(self, yaw):
+        self.transform = SimpleNamespace(rotation=SimpleNamespace(yaw=yaw))
+
+    def next(self, d):
+        return [Waypoint(self.transform.rotation.yaw)]
+
+
+class Ator:
+    def __init__(self, mundo, bp, ponto):
+        self.mundo, self.bp, self.ponto = mundo, bp, ponto
+        self.id = 42
+        self.controles = []
+        self.destruido = False
+
+    def apply_control(self, c):
+        self.controles.append(c)
+
+    def get_location(self):
+        return Vetor(x=float(self.mundo.ticks))
+
+    def get_velocity(self):
+        return Vetor(x=3.0, y=4.0)
+
+    def destroy(self):
+        if self.mundo.falha_no_destroy:
+            raise RuntimeError("destroy falhou")
+        self.destruido = True
+
+
+class Mundo:
+    def __init__(self, settings=None, mapa="Carla/Maps/Town04", falha_no_tick=None, falha_no_destroy=False):
+        self.settings = settings or Settings()
+        self.aplicadas = []
+        self.ticks = 0
+        self.falha_no_tick = falha_no_tick      # (número do tick, exceção)
+        self.falha_no_destroy = falha_no_destroy
+        self.atores = []
+        self.nome_mapa = mapa
+
+    def get_settings(self):
+        return copy.copy(self.settings)
+
+    def apply_settings(self, s):
+        self.settings = copy.copy(s)
+        self.aplicadas.append(s.tupla())
+
+    def tick(self):
+        self.ticks += 1
+        if self.falha_no_tick and self.ticks == self.falha_no_tick[0]:
+            raise self.falha_no_tick[1]
+
+    def get_map(self):
+        pontos = [SimpleNamespace(location="p0"), SimpleNamespace(location="p1")]
+        return SimpleNamespace(name=self.nome_mapa, get_spawn_points=lambda: pontos,
+                               get_waypoint=lambda loc: Waypoint(0.0))
+
+    def get_blueprint_library(self):
+        def find(nome):
+            bp = SimpleNamespace(nome=nome, atributos={})
+            bp.set_attribute = lambda k, v: bp.atributos.__setitem__(k, v)
+            return bp
+        return SimpleNamespace(find=find)
+
+    def try_spawn_actor(self, bp, ponto):
+        a = Ator(self, bp, ponto)
+        self.atores.append(a)
+        return a
+
+
+class Cliente:
+    def __init__(self, mundo):
+        self.mundo = mundo
+        self.mapas_carregados = []
+
+    def get_world(self):
+        return self.mundo
+
+    def load_world(self, nome):
+        self.mapas_carregados.append(nome)
+        self.mundo.nome_mapa = "Carla/Maps/" + nome
+        return self.mundo
+
+    def set_timeout(self, t):
+        pass
+
+    def get_server_version(self):
+        return "0.9.15"
+
+    def get_client_version(self):
+        return "0.9.15"
+
+
+ORIGINAL = Settings(False, None, False)
+
+
+def opcoes(*extra):
+    return run.argumentos(["--passos", "30", "--aquecimento", "5"] + list(extra))
+
+
+def executar(mundo, *extra, **kw):
+    return run.executar(Cliente(mundo), opcoes(*extra), log=lambda *a: None, **kw)
+
+
+@pytest.fixture(autouse=True)
+def sinais_intactos():
+    antes = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    yield
+    for s, h in antes.items():
+        signal.signal(s, h)
+
+
+# --- execução normal -------------------------------------------------------------------
+
+def test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim():
+    m = Mundo(Settings(False, None, False))
+    r = executar(m)
+    assert m.aplicadas[0] == (True, 0.010, True)
+    assert m.aplicadas[-1] == ORIGINAL.tupla(), "as configurações originais não voltaram"
+    assert m.settings.synchronous_mode is False
+    assert m.ticks == 31                       # 1 tick para o ego existir + 30 medidos
+    assert r["tick"]["n"] == 25                # 30 - 5 de aquecimento
+    assert len(r["amostras_ms"]) == 30
+    assert r["passo_s"] == 0.010 and r["mapa"] == "Town04"
+
+
+def test_cria_so_o_ego_hero_e_destroi_no_fim():
+    m = Mundo()
+    executar(m)
+    assert len(m.atores) == 1
+    ego = m.atores[0]
+    assert ego.bp.atributos == {"role_name": "hero"}
+    assert ego.destruido
+
+
+def test_passo_vem_do_config_ou_da_opcao():
+    m = Mundo()
+    executar(m, "--passo", "0.02")
+    assert m.aplicadas[0] == (True, 0.02, True)
+
+
+def test_parado_nao_acelera_e_andando_acelera_em_linha_reta():
+    m = Mundo()
+    executar(m)
+    assert m.atores[0].controles == []
+    m = Mundo()
+    executar(m, "--cenario", "andando")
+    assert len(m.atores[0].controles) == 1
+
+
+def test_carrega_o_town04_so_se_for_outro_mapa():
+    m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
+    c = Cliente(m)
+    run.executar(c, opcoes(), log=lambda *a: None)
+    assert c.mapas_carregados == ["Town04"]
+    c2 = Cliente(Mundo())
+    run.executar(c2, opcoes(), log=lambda *a: None)
+    assert c2.mapas_carregados == []
+
+
+def test_modo_tempo_real_conta_overruns():
+    t = {"agora": 0.0}
+    duracoes = iter([0.003] * 10 + [0.015] + [0.003] * 100)
+
+    def relogio():
+        return t["agora"]
+
+    def dormir(d):
+        t["agora"] += d
+
+    m = Mundo()
+    tick_original = m.tick
+
+    def tick_que_demora():
+        tick_original()
+        t["agora"] += next(duracoes)
+
+    m.tick = tick_que_demora
+    r = executar(m, "--realtime", relogio=relogio, dormir=dormir)
+    assert r["modo"] == "tempo_real"
+    assert r["tempo_real"]["overruns"] == 1
+    assert r["tempo_real"]["atraso_max_ms"] == pytest.approx(5.0)
+    assert r["tick"]["max_ms"] == pytest.approx(15.0)
+
+
+# --- o finally restaura sempre -----------------------------------------------------------
+
+def test_ctrl_c_no_meio_restaura_e_destroi():
+    m = Mundo(falha_no_tick=(5, KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        executar(m)
+    assert m.aplicadas[-1] == ORIGINAL.tupla()
+    assert m.atores[0].destruido
+
+
+def test_erro_no_tick_restaura():
+    m = Mundo(falha_no_tick=(3, RuntimeError("time-out of 20000ms")))
+    with pytest.raises(RuntimeError):
+        executar(m)
+    assert m.aplicadas[-1] == ORIGINAL.tupla()
+
+
+def test_destroy_que_falha_nao_impede_a_restauracao():
+    m = Mundo(falha_no_destroy=True)
+    executar(m)
+    assert m.aplicadas[-1] == ORIGINAL.tupla()
+
+
+def test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois():
+    vistos = []
+    m = Mundo()
+    aplicar = m.apply_settings
+
+    def apply_settings(s):
+        vistos.append((signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)))
+        aplicar(s)
+
+    m.apply_settings = apply_settings
+    antes = signal.getsignal(signal.SIGINT)
+    executar(m)
+    assert vistos[-1] == (signal.SIG_IGN, signal.SIG_IGN), "um 2º Ctrl+C interromperia a restauração"
+    assert signal.getsignal(signal.SIGINT) is antes
+
+
+def test_servidor_ja_sincrono_e_recusado_sem_mexer_em_nada():
+    m = Mundo(Settings(True, 0.05, False))
+    with pytest.raises(run.ServidorSincrono):
+        executar(m)
+    assert m.aplicadas == [] and m.atores == [] and m.ticks == 0
+
+
+def test_sigterm_repetido_nao_interrompe_a_limpeza():
+    signal.signal(signal.SIGTERM, run._sigterm_handler)
+    with pytest.raises(KeyboardInterrupt):
+        signal.raise_signal(signal.SIGTERM)
+    signal.raise_signal(signal.SIGTERM)   # o 2º é ignorado: não pode levantar
+
+
+# --- main: códigos de saída e --bus ----------------------------------------------------------
+
+class FakeBus:
+    def __init__(self, interface, channel):
+        self.channel = channel
+        self.fechado = False
+
+    def shutdown(self):
+        self.fechado = True
+
+
+def test_bus_valuecan_sai_com_2_sem_chamar_o_cliente(capsys):
+    chamado = []
+    rc = run.main(["--bus", "valuecan"], fabrica_cliente=lambda *a: chamado.append(a))
+    assert rc == run.BUS_NAO_IMPLEMENTADO == 2
+    assert chamado == []
+    assert "não implementado" in capsys.readouterr().err
+
+
+def test_bus_indisponivel_sai_com_4():
+    def fabrica(interface, channel):
+        raise OSError("No such device")
+    assert run.main(["--passos", "30"], fabrica_cliente=lambda *a: None, fabrica_bus=fabrica) == 4
+
+
+def test_main_grava_o_json_e_fecha_os_barramentos(tmp_path):
+    abertos = []
+
+    def fabrica(interface, channel):
+        b = FakeBus(interface, channel)
+        abertos.append(b)
+        return b
+
+    saida = tmp_path / "r.json"
+    rc = run.main(["--passos", "30", "--json", str(saida)],
+                  fabrica_cliente=lambda h, p: Cliente(Mundo()), fabrica_bus=fabrica)
+    assert rc == 0
+    r = json.loads(saida.read_text(encoding="utf-8"))
+    assert r["bus"] == "vcan" and r["tick"]["n"] == 10
+    assert "fonte" in r["maquina"] and "governor" in r["maquina"]
+    assert [b.channel for b in abertos] == ["vcan0", "vcan2"] and all(b.fechado for b in abertos)
+
+
+def test_main_servidor_sincrono_sai_com_3():
+    rc = run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(Mundo(Settings(True, 0.05))),
+                  fabrica_bus=FakeBus)
+    assert rc == 3
+
+
+def test_main_ctrl_c_sai_com_130():
+    rc = run.main(["--passos", "30"],
+                  fabrica_cliente=lambda h, p: Cliente(Mundo(falha_no_tick=(4, KeyboardInterrupt()))),
+                  fabrica_bus=FakeBus)
+    assert rc == 130
+
+
+def test_help_lista_as_opcoes_do_bus(capsys):
+    with pytest.raises(SystemExit):
+        run.argumentos(["--help"])
+    saida = capsys.readouterr().out
+    assert "--bus {vcan,valuecan}" in saida and "--realtime" in saida
+
+
+def test_passos_menor_que_o_aquecimento_e_recusado():
+    with pytest.raises(SystemExit):
+        run.argumentos(["--passos", "5", "--aquecimento", "20"])

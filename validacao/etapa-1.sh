@@ -151,12 +151,64 @@ negativo_pytest "bateria do mouse ignorada (mutante: sem o filtro scope=Device)"
     maquina_com_mouse "test_bateria_do_mouse_e_ignorada test_notebook_na_bateria_com_mouse_ligado test_mudancas_e_descricao" \
     tests/test_ncap_maquina.py MAQUINA_PATH="${WORK}/maquina_com_mouse.py"
 
+echo; echo "== 3. ncap/run.py com mundo falso: síncrono, ego, restauração no finally"
+esperar "run.executar/main (finally, Ctrl+C, SIGTERM, servidor já síncrono)" pytest_com tests/test_ncap_run.py run
+mutante ncap/run.py "${WORK}/run_sem_restaurar.py" \
+    "                world.apply_settings(original)
+" "                pass
+"
+negativo_pytest "finally restaura as configurações (mutante: sem apply_settings(original))" \
+    run_sem_restaurar "test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim test_ctrl_c_no_meio_restaura_e_destroi test_erro_no_tick_restaura test_destroy_que_falha_nao_impede_a_restauracao test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois" \
+    tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_restaurar.py"
+mutante ncap/run.py "${WORK}/run_limpeza_interrompivel.py" \
+    "        signal.signal(s, signal.SIG_IGN)" "        pass"
+negativo_pytest "sinais ignorados durante a limpeza (mutante: um 2º Ctrl+C interromperia)" \
+    run_limpeza_interrompivel test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois \
+    tests/test_ncap_run.py RUN_PATH="${WORK}/run_limpeza_interrompivel.py"
+mutante ncap/run.py "${WORK}/run_aceita_sincrono.py" \
+    "    if original.synchronous_mode:" "    if False:"
+negativo_pytest "servidor já síncrono é recusado (mutante: aceita)" \
+    run_aceita_sincrono "test_servidor_ja_sincrono_e_recusado_sem_mexer_em_nada test_main_servidor_sincrono_sai_com_3" \
+    tests/test_ncap_run.py RUN_PATH="${WORK}/run_aceita_sincrono.py"
+
 echo; echo "== 4. --bus vcan|valuecan"
 mutante ncap/barramento.py "${WORK}/barramento_valuecan_aberto.py" \
     '    if bus == "valuecan":' '    if False:'
 negativo_pytest "valuecan não implementado (mutante: tenta abrir a ValueCAN)" \
     barramento_valuecan test_valuecan_ainda_nao_implementado \
     tests/test_ncap_config.py BARRAMENTO_PATH="${WORK}/barramento_valuecan_aberto.py"
+chk_valuecan_cli() { # o run.py de verdade: --bus valuecan sai com 2 e a mensagem, sem tocar no servidor
+    timeout 60 "${PY}" -m ncap.run --bus valuecan > "${EVID}/run_valuecan.txt" 2>&1
+    local rc=$?; echo "rc=${rc}" >> "${EVID}/run_valuecan.txt"
+    [[ ${rc} -eq 2 ]] && grep -q "valuecan (neoVI, HSCAN/HSCAN2) ainda não implementado" "${EVID}/run_valuecan.txt" \
+        && ! grep -q "medindo\|carregando" "${EVID}/run_valuecan.txt"
+}
+esperar "python -m ncap.run --bus valuecan: código 2, 'não implementado'" chk_valuecan_cli
+chk_help() { "${PY}" -m ncap.run --help > "${EVID}/run_help.txt" 2>&1 && grep -q -- "--bus {vcan,valuecan}" "${EVID}/run_help.txt"; }
+esperar "--help lista --bus {vcan,valuecan}" chk_help
+
+echo; echo "== 6. com o servidor do CARLA (localhost:2000)"
+porta_aberta() { timeout 2 bash -c '</dev/tcp/127.0.0.1/2000' 2>/dev/null; }
+# estado_servidor: "síncrono passo renderização-desligada" (ou vazio se não responder)
+estado_servidor() {
+    timeout 30 "${PY}" -c 'import carla
+c = carla.Client("localhost", 2000); c.set_timeout(10)
+s = c.get_world().get_settings()
+print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode)' 2>/dev/null
+}
+if porta_aberta; then
+    ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"
+    pytest_carla() { "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/ -v > "${EVID}/pytest_carla.txt" 2>&1; }
+    esperar "pytest -m carla (run.py de verdade, 4 execuções curtas + SIGINT/SIGTERM)" pytest_carla
+    tail -1 "${EVID}/pytest_carla.txt"
+    DEPOIS=$(estado_servidor); echo "servidor depois: ${DEPOIS}"
+    esperar "servidor de volta ao modo assíncrono (get_settings: ${DEPOIS})" \
+        test "${DEPOIS%% *}" = "False" -a "${DEPOIS}" = "${ANTES}"
+elif [[ "${EXIGIR_CARLA:-0}" == 1 ]]; then
+    falha "servidor do CARLA não responde em localhost:2000 (EXIGIR_CARLA=1)"
+else
+    pulado "servidor do CARLA não responde em localhost:2000: testes 'carla' não rodaram"
+fi
 
 echo
 if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/etapa-1/)"

@@ -1,0 +1,254 @@
+"""Mede o tempo real de cada world.tick() em modo síncrono (Etapa 1).
+
+Uso:  python -m ncap.run [--cenario parado|andando] [--passos N] [--realtime]
+                         [--bus vcan|valuecan] [--passo S] [--json ARQ]
+
+O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
+  1. guarda as configurações do mundo e recusa um servidor que já esteja em
+     modo síncrono (outro cliente avançando, ou sessão anterior travada);
+  2. carrega o mapa (Town04) se for outro; o mapa NÃO volta ao anterior no fim;
+  3. liga o modo síncrono com o passo do config.py e no_rendering_mode=True;
+  4. cria só o ego (role_name "hero"), parado ou com acelerador constante;
+  5. roda N passos e mede cada tick; com --realtime, espera o prazo de cada
+     passo no relógio e conta os atrasos (overruns);
+  6. no finally (também no Ctrl+C e no SIGTERM): destrói o ego e restaura as
+     configurações originais, com os sinais ignorados durante a limpeza.
+
+Códigos de saída: 0 ok; 1 erro; 2 --bus não implementado; 3 servidor já
+síncrono; 4 barramento CAN indisponível; 130 interrompido (depois da limpeza).
+"""
+import argparse
+import datetime
+import json
+import math
+import signal
+import sys
+import time
+
+import carla
+
+from ncap import barramento, config, estatisticas, maquina, reta
+from ncap.tempo_real import RelogioTempoReal
+
+OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
+
+
+class ServidorSincrono(RuntimeError):
+    """O servidor já está em modo síncrono antes de começarmos."""
+
+
+def _sigterm_handler(signum, frame):
+    # Idempotente (CLAUDE.md, Etapa 0): um SIGTERM repetido não interrompe a limpeza.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise KeyboardInterrupt("SIGTERM")
+
+
+def _nome_mapa(world):
+    return world.get_map().name.split("/")[-1]
+
+
+def criar_ego(world, op, log):
+    mapa = world.get_map()
+    bp = world.get_blueprint_library().find(op.blueprint)
+    bp.set_attribute("role_name", config.EGO_ROLE_NAME)
+    pontos = mapa.get_spawn_points()
+    if op.spawn is None:
+        indice, desvios = reta.escolher_ponto_reto(
+            pontos, lambda p: mapa.get_waypoint(p.location), config.RETA_DISTANCIA_M, config.RETA_PASSO_M)
+        log("spawn automático: ponto %d (desvio de guinada %.2f° em %.0f m)"
+            % (indice, desvios[indice], config.RETA_DISTANCIA_M))
+    else:
+        indice = op.spawn
+    ego = world.try_spawn_actor(bp, pontos[indice])
+    if ego is None:
+        raise RuntimeError("não foi possível criar o ego no ponto %d (ocupado?)" % indice)
+    return ego, indice
+
+
+def limpar(world, original, atores, configurou, log):
+    """Destrói os atores e restaura as configurações; cada passo no seu try.
+
+    SIGINT e SIGTERM ficam ignorados durante a limpeza: um segundo Ctrl+C não
+    pode deixar o servidor preso no modo síncrono.
+    """
+    anteriores = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    for s in anteriores:
+        signal.signal(s, signal.SIG_IGN)
+    try:
+        for ator in reversed(atores):
+            try:
+                ator.destroy()
+            except Exception as erro:  # noqa: BLE001
+                log("ERRO ao destruir o ator %s: %s" % (getattr(ator, "id", "?"), erro))
+        if configurou:
+            try:
+                world.apply_settings(original)
+                log("configurações do mundo restauradas (síncrono=%s)" % original.synchronous_mode)
+            except Exception as erro:  # noqa: BLE001
+                log("ERRO ao restaurar as configurações: %s. Se o servidor travou, reinicie-o." % erro)
+    finally:
+        for s, h in anteriores.items():
+            signal.signal(s, h)
+
+
+def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print):
+    """Uma medição. Devolve o dicionário do relatório."""
+    world = client.get_world()
+    original = world.get_settings()
+    if original.synchronous_mode:
+        raise ServidorSincrono(
+            "o servidor já está em modo síncrono: outro cliente pode estar avançando a "
+            "simulação, ou uma sessão anterior travou. Reinicie o servidor do CARLA.")
+    atores, configurou = [], False
+    try:
+        if _nome_mapa(world) != op.mapa:
+            log("carregando o mapa %s (estava %s)..." % (op.mapa, _nome_mapa(world)))
+            world = client.load_world(op.mapa)
+        ajustes = world.get_settings()
+        ajustes.synchronous_mode = True
+        ajustes.fixed_delta_seconds = op.passo
+        ajustes.no_rendering_mode = True
+        configurou = True      # antes do apply: se ele falhar no meio, restaura igual
+        world.apply_settings(ajustes)
+
+        ego, indice = criar_ego(world, op, log)
+        atores.append(ego)
+        world.tick()           # o ego passa a existir na simulação
+        if op.cenario == "andando":
+            ego.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
+        inicio = ego.get_location()
+
+        log("medindo %d passos de %.0f ms (%s, %s)..." % (
+            op.passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre"))
+        tempos, atrasos = [], []
+        rt = RelogioTempoReal(op.passo, relogio=relogio, dormir=dormir) if op.realtime else None
+        if rt:
+            rt.iniciar()
+        for _ in range(op.passos):
+            t0 = relogio()
+            world.tick()
+            tempos.append(relogio() - t0)
+            if rt:
+                atrasos.append(rt.esperar_proximo())
+
+        v = ego.get_velocity()
+        fim = ego.get_location()
+        return relatorio(client, world, op, tempos, atrasos, rt, indice,
+                         math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio))
+    finally:
+        limpar(world, original, atores, configurou, log)
+
+
+def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distancia):
+    aq = op.aquecimento
+    r = {
+        "data": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "mapa": _nome_mapa(world),
+        "passo_s": op.passo,
+        "cenario": op.cenario,
+        "modo": "tempo_real" if op.realtime else "livre",
+        "passos": op.passos,
+        "aquecimento": aq,
+        "tick": estatisticas.resumo(tempos[aq:]),
+        "tick_aquecimento_max_ms": max(tempos[:aq]) * 1000.0 if aq else None,
+        "tempo_real": None,
+        "ego": {"blueprint": op.blueprint, "spawn_indice": indice,
+                "velocidade_final_m_s": velocidade, "distancia_m": distancia},
+        "servidor": {"versao": _seguro(client.get_server_version),
+                     "cliente": _seguro(client.get_client_version)},
+        "bus": op.bus,
+        "maquina": maquina.estado(),
+        "amostras_ms": [round(t * 1000.0, 4) for t in tempos],
+    }
+    if rt:
+        r["tempo_real"] = dict(
+            rt.resumo(),
+            overruns_apos_aquecimento=sum(1 for a in atrasos[aq:] if a > 0),
+            periodo=estatisticas.resumo(rt.periodos[aq:]),
+        )
+    return r
+
+
+def _seguro(f):
+    try:
+        return f()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def descrever(r):
+    t = r["tick"]
+    linha = ("%s/%s %s passo %.0f ms: média %.2f | p50 %.2f | p95 %.2f | p99 %.2f | máx %.2f ms (n=%d)"
+             % (r["cenario"], r["modo"], r["mapa"], r["passo_s"] * 1000, t["media_ms"], t["p50_ms"],
+                t["p95_ms"], t["p99_ms"], t["max_ms"], t["n"]))
+    if r["tempo_real"]:
+        linha += " | overruns %d (%d após o aquecimento), atraso máx %.2f ms" % (
+            r["tempo_real"]["overruns"], r["tempo_real"]["overruns_apos_aquecimento"],
+            r["tempo_real"]["atraso_max_ms"])
+    return linha
+
+
+def argumentos(argv=None):
+    p = argparse.ArgumentParser(prog="python -m ncap.run", description=__doc__.split("\n")[0])
+    p.add_argument("--cenario", choices=("parado", "andando"), default="parado")
+    p.add_argument("--passos", type=int, default=config.PASSOS_MEDICAO)
+    p.add_argument("--aquecimento", type=int, default=config.AQUECIMENTO_PASSOS)
+    p.add_argument("--realtime", action="store_true",
+                   help="espera o prazo de cada passo no relógio real e conta os overruns")
+    p.add_argument("--bus", choices=barramento.opcoes(), default=config.BUS_PADRAO,
+                   help="vcan (vcan0 + vcan2) ou valuecan (ainda não implementado)")
+    p.add_argument("--passo", type=float, default=config.PASSO_S, help="passo fixo em s")
+    p.add_argument("--mapa", default=config.MAPA)
+    p.add_argument("--host", default=config.HOST)
+    p.add_argument("--porta", type=int, default=config.PORTA)
+    p.add_argument("--blueprint", default=config.EGO_BLUEPRINT)
+    p.add_argument("--acelerador", type=float, default=config.ACELERADOR_ANDANDO)
+    p.add_argument("--spawn", type=int, default=config.SPAWN_INDICE,
+                   help="índice do ponto de spawn (padrão: o da estrada mais reta)")
+    p.add_argument("--json", help="grava o relatório neste arquivo")
+    op = p.parse_args(argv)
+    if op.passos <= op.aquecimento:
+        p.error("--passos tem que ser maior que --aquecimento (%d)" % op.aquecimento)
+    if op.passo <= 0:
+        p.error("--passo tem que ser positivo")
+    return op
+
+
+def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
+    op = argumentos(argv)
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+    # o barramento primeiro: --bus valuecan sai antes de encostar no servidor
+    try:
+        barramentos = barramento.abrir(op.bus, **({"fabrica": fabrica_bus} if fabrica_bus else {}))
+    except barramento.NaoImplementado as erro:
+        print("ERRO: %s" % erro, file=sys.stderr)
+        return BUS_NAO_IMPLEMENTADO
+    except OSError as erro:
+        print("ERRO: barramento %s indisponível (%s). Os barramentos estão no ar? "
+              "(ncap/up_ncap.sh)" % (op.bus, erro), file=sys.stderr)
+        return BUS_INDISPONIVEL
+    try:
+        client = (fabrica_cliente or carla.Client)(op.host, op.porta)
+        client.set_timeout(config.TIMEOUT_S)
+        r = executar(client, op)
+    except ServidorSincrono as erro:
+        print("ERRO: %s" % erro, file=sys.stderr)
+        return SERVIDOR_SINCRONO
+    except KeyboardInterrupt:
+        print("interrompido; servidor restaurado.", file=sys.stderr)
+        return INTERROMPIDO
+    except RuntimeError as erro:
+        print("ERRO: %s" % erro, file=sys.stderr)
+        return ERRO
+    finally:
+        barramento.fechar(barramentos)
+    print(descrever(r))
+    if op.json:
+        with open(op.json, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=1)
+        print("relatório: %s" % op.json)
+    return OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

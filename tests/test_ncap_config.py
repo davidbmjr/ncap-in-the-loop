@@ -3,23 +3,10 @@ import os
 import pathlib
 import re
 
-import importlib
-import importlib.util
-
 import pytest
 
+from carregar_ncap import carregar
 from ncap import config
-
-
-def carregar(nome, variavel):
-    """O módulo ncap/<nome>.py, ou a cópia indicada pela variável (mutantes)."""
-    caminho = os.environ.get(variavel)
-    if not caminho:
-        return importlib.import_module("ncap." + nome)
-    spec = importlib.util.spec_from_file_location("ncap_%s_teste" % nome, caminho)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 barramento = carregar("barramento", "BARRAMENTO_PATH")

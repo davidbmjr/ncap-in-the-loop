@@ -95,7 +95,7 @@ negativo_pytest() {
     local nome=$1 tag=$2 esperados=$3 teste=$4; shift 4
     if pytest_com "${teste}" "${tag}" "$@"; then
         falha "negativo: '${nome}' passou no caso errado (a verificação não detecta o erro)"
-    elif so_falha "${tag}" ${esperados}; then
+    elif local -a lista && read -ra lista <<< "${esperados}" && so_falha "${tag}" "${lista[@]}"; then
         ok "negativo: '${nome}' falha no caso errado, como esperado (${esperados})"
     else
         falha "negativo: '${nome}' falhou pelo motivo errado (veja pytest_${tag}.txt)"
@@ -108,7 +108,7 @@ echo; echo "== 0. pytest tests/ (sem CARLA)"
 rc=$?; tail -1 "${EVID}/pytest.txt"
 esperar "pytest tests/ passa" test ${rc} -eq 0
 
-echo; echo "== 1. config.py: constantes, PROPOSTA, regra do passo"
+echo; echo "== 1. config.py, estatísticas, regra do passo, reta"
 esperar "config.py e barramento.py" pytest_com tests/test_ncap_config.py config
 mutante ncap/config.py "${WORK}/config_sem_proposta.py" \
     "ACELERADOR_ANDANDO = 0.5      # PROPOSTA: acelerador constante" \
@@ -116,6 +116,40 @@ mutante ncap/config.py "${WORK}/config_sem_proposta.py" \
 negativo_pytest "escolhas marcadas como PROPOSTA (mutante: ACELERADOR_ANDANDO sem a marca)" \
     config_sem_proposta test_escolhas_nossas_estao_marcadas_como_proposta \
     tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
+
+esperar "estatísticas, regra do passo e escolha da reta" pytest_com tests/test_ncap_estatisticas.py estatisticas
+mutante ncap/estatisticas.py "${WORK}/estat_menor_igual.py" "        if p99_s < limite:" "        if p99_s <= limite:"
+negativo_pytest "p99 igual ao limite já não cabe (mutante: <= no lugar de <)" \
+    estat_menor_igual "test_regra_do_passo_nas_fronteiras test_regra_do_passo_acima_do_limite_nao_escolhe[14.0]" \
+    tests/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_menor_igual.py"
+mutante ncap/estatisticas.py "${WORK}/estat_sem_parada.py" "    return None" "    return regra[-1][1]"
+negativo_pytest "p99 acima de 14 ms não escolhe passo (mutante: fica com 20 ms)" \
+    estat_sem_parada test_regra_do_passo_acima_do_limite_nao_escolhe \
+    tests/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_sem_parada.py"
+mutante ncap/reta.py "${WORK}/reta_sem_180.py" \
+    "    return (a - b + 180.0) % 360.0 - 180.0" "    return a - b"
+negativo_pytest "reta que cruza ±180° (mutante: diferença de ângulo sem volta)" \
+    reta_sem_180 "test_diferenca_de_angulo_passa_por_180 test_escolhe_o_trecho_mais_reto" \
+    tests/test_ncap_estatisticas.py RETA_PATH="${WORK}/reta_sem_180.py"
+
+echo; echo "== 2. tempo real: overruns, sem rajada; estado de energia da máquina"
+esperar "RelogioTempoReal" pytest_com tests/test_ncap_tempo_real.py tempo_real
+mutante ncap/tempo_real.py "${WORK}/tr_sem_overrun.py" "        if agora > self._prazo:" "        if False:"
+negativo_pytest "overrun contado (mutante: nunca conta)" \
+    tr_sem_overrun "test_tick_lento_conta_overrun_e_atraso test_depois_do_atraso_nao_ha_rajada test_varios_overruns_seguidos" \
+    tests/test_ncap_tempo_real.py TEMPO_REAL_PATH="${WORK}/tr_sem_overrun.py"
+mutante ncap/tempo_real.py "${WORK}/tr_rajada.py" \
+    "            base = agora                      # recomeça daqui: sem rajada" \
+    "            base = self._prazo"
+negativo_pytest "sem rajada depois do atraso (mutante: mantém os prazos antigos)" \
+    tr_rajada "test_depois_do_atraso_nao_ha_rajada test_varios_overruns_seguidos" \
+    tests/test_ncap_tempo_real.py TEMPO_REAL_PATH="${WORK}/tr_rajada.py"
+esperar "estado de energia (tomada/bateria, governor, EPP, perfil)" pytest_com tests/test_ncap_maquina.py maquina
+mutante ncap/maquina.py "${WORK}/maquina_com_mouse.py" \
+    '            if _ler(d / "scope") == "Device":' '            if False:'
+negativo_pytest "bateria do mouse ignorada (mutante: sem o filtro scope=Device)" \
+    maquina_com_mouse "test_bateria_do_mouse_e_ignorada test_notebook_na_bateria_com_mouse_ligado test_mudancas_e_descricao" \
+    tests/test_ncap_maquina.py MAQUINA_PATH="${WORK}/maquina_com_mouse.py"
 
 echo; echo "== 4. --bus vcan|valuecan"
 mutante ncap/barramento.py "${WORK}/barramento_valuecan_aberto.py" \

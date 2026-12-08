@@ -18,6 +18,9 @@ REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CARLA_FOLDER_NAME="${CARLA_FOLDER_NAME:-carla-0-9-15}"
 CARLA_PORT="${CARLA_PORT:-2000}"
 UP_NCAP_TIMEOUT="${UP_NCAP_TIMEOUT:-60}"
+# Etapa 2 (D4): o servidor já sobe no mapa dos testes, para o run.py não precisar
+# de load_world (o CARLA 0.9.15 cai num load_world depois de execuções do run.py).
+UP_NCAP_MAPA="${UP_NCAP_MAPA:-Town04}"
 VCAN_VEICULO="vcan0"
 VCAN_RADAR="vcan2"
 # shellcheck source=ncap/lib_ambiente.sh
@@ -30,12 +33,12 @@ Uso: $0 [-h|--help]
 Sobe o ambiente das etapas NCAP:
   1. confere que o ambiente completo (1_up_environment.sh) NÃO está no ar;
   2. cria e ativa o ${VCAN_VEICULO} (veículo) e o ${VCAN_RADAR} (radar) [sudo];
-  3. sobe o servidor do CARLA sem janela e com qualidade Low (se já não estiver
-     rodando), com a saída em logs/carla_server.log;
+  3. sobe o servidor do CARLA já no mapa ${UP_NCAP_MAPA}, sem janela e com qualidade
+     Low (se já não estiver rodando), com a saída em logs/carla_server.log;
   4. espera a porta ${CARLA_PORT} responder (até UP_NCAP_TIMEOUT=${UP_NCAP_TIMEOUT} s).
 
 Variáveis: CARLA_FOLDER_NAME (padrão carla-0-9-15), CARLA_PORT (2000),
-           UP_NCAP_TIMEOUT (60)
+           UP_NCAP_TIMEOUT (60), UP_NCAP_MAPA (Town04)
 FIM
 }
 
@@ -87,10 +90,14 @@ SERVIDOR_PID=""
 ja_rodando=$(pids_carla)
 if [[ -n "${ja_rodando}" ]]; then
     echo "O servidor do CARLA já está rodando (PID ${ja_rodando}): reaproveitado."
+    echo "AVISO: o mapa do servidor reaproveitado não foi conferido aqui (o ncap.run confere e, se for"
+    echo "       outro, faz load_world). Para trocar de mapa: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
 else
-    echo "Subindo o servidor do CARLA (sem janela, Low, porta ${CARLA_PORT}; log: logs/carla_server.log)..."
-    # stdout e stderr no log: nada em segundo plano escreve no terminal
-    ( cd "${REPO}" && exec "./${CARLA_FOLDER_NAME}/CarlaUE4.sh" -RenderOffScreen -quality-level=Low \
+    echo "Subindo o servidor do CARLA (${UP_NCAP_MAPA}, sem janela, Low, porta ${CARLA_PORT}; log: logs/carla_server.log)..."
+    # stdout e stderr no log: nada em segundo plano escreve no terminal.
+    # O 1º argumento é o mapa (o CarlaUE4.sh repassa ao binário: "CarlaUE4 /Game/Carla/Maps/Town04 ...").
+    ( cd "${REPO}" && exec "./${CARLA_FOLDER_NAME}/CarlaUE4.sh" "/Game/Carla/Maps/${UP_NCAP_MAPA}" \
+        -RenderOffScreen -quality-level=Low \
         -nosound -carla-rpc-port="${CARLA_PORT}" ) > "${LOG_DIR}/carla_server.log" 2>&1 &
     SERVIDOR_PID=$!
 fi

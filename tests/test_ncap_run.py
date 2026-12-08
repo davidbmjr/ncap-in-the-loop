@@ -136,7 +136,7 @@ class Mundo:
         if self.colisao_no_tick and self.ticks == self.colisao_no_tick:
             for s in self.sensores:
                 if s.callback:
-                    s.callback(SimpleNamespace(frame=self.ticks, other_actor=SimpleNamespace(type_id="static.guardrail")))
+                    s.callback(SimpleNamespace(frame=self.ticks, other_actor=SimpleNamespace(id=7, type_id="static.guardrail")))
         return self.ticks
 
     def get_map(self):
@@ -218,6 +218,18 @@ def test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim():
     assert r["passo_s"] == 0.010 and r["mapa"] == "Town04"
 
 
+def test_renderizacao_manter_nao_mexe_no_no_rendering_mode():
+    """Etapa 3 (item 8): --renderizacao manter deixa o no_rendering_mode como estava; o
+    padrão continua desligando a renderização. O relatório registra o modo."""
+    m = Mundo(Settings(False, None, False))
+    r = executar(m, "--renderizacao", "manter")
+    assert m.aplicadas[0] == (True, 0.010, False) and r["renderizacao"] == "manter"
+    m = Mundo(Settings(False, None, True))
+    executar(m, "--renderizacao", "manter")
+    assert m.aplicadas[0] == (True, 0.010, True)
+    assert executar(Mundo())["renderizacao"] == "desligar"
+
+
 def test_cria_so_o_ego_hero_e_destroi_no_fim():
     m = Mundo()
     executar(m)
@@ -245,15 +257,17 @@ def test_parado_nao_acelera_e_andando_acelera_em_linha_reta():
 # --- Etapa 2 (revisão): limite de velocidade, reta suficiente e colisão --------------------
 
 def test_andando_limita_a_velocidade(monkeypatch):
-    """O falso acelera 3,6 km/h por tick: o acelerador começa no máximo (0,5) e vai a 0
-    depois de 30 km/h; sem esterço e sem freio. Só manda controle quando ele muda."""
+    """O falso acelera 3,6 km/h por tick, sem obedecer: o piloto PI começa no máximo (0,5,
+    o --acelerador) e, acima de 30 km/h, corta o acelerador e freia; sem esterço, nunca
+    acelerador e freio juntos. Só manda controle quando ele muda."""
     monkeypatch.setattr(run.carla, "VehicleControl", lambda **kw: SimpleNamespace(**kw))
     m = Mundo()
     r = executar(m, "--cenario", "andando")
     c = m.atores[0].controles
-    assert c[0].throttle == 0.5 and c[-1].throttle == 0.0
-    assert all(x.steer == 0.0 and x.brake == 0.0 for x in c)
-    assert all(a.throttle != b.throttle for a, b in zip(c, c[1:]))
+    assert c[0].throttle == 0.5 and c[0].brake == 0.0
+    assert c[-1].throttle == 0.0 and c[-1].brake > 0.0
+    assert all(x.steer == 0.0 and (x.throttle == 0.0 or x.brake == 0.0) for x in c)
+    assert all((a.throttle, a.brake) != (b.throttle, b.brake) for a, b in zip(c, c[1:]))
     assert r["ego"]["velocidade_max_kmh"] == run.config.VELOCIDADE_ANDANDO_KMH
 
 
@@ -323,18 +337,36 @@ def test_carrega_o_town04_so_se_for_outro_mapa(monkeypatch):
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
     c = Cliente(m)
-    run.executar(c, opcoes(), log=lambda *a: None)
+    run.executar(c, opcoes("--carregar-mapa"), log=lambda *a: None)   # Etapa 3: só com a opção
     assert c.mapas_carregados == ["Town04"]
     c2 = Cliente(Mundo())
     run.executar(c2, opcoes(), log=lambda *a: None)
     assert c2.mapas_carregados == []
 
 
+def test_mapa_errado_e_recusado_sem_load_world():
+    """Etapa 3: o run.py só CONFERE o mapa (o up_ncap já sobe no Town04); outro mapa é
+    recusado antes de mexer nas configurações, sem load_world."""
+    m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
+    c = Cliente(m)
+    with pytest.raises(run.MapaErrado, match="up_ncap"):
+        run.executar(c, opcoes(), log=lambda *a: None)
+    assert c.mapas_carregados == [] and m.aplicadas == [] and m.atores == []
+
+
+def test_main_mapa_errado_sai_com_9(capsys):
+    rc = run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(Mundo(mapa="Carla/Maps/Town01")),
+                  fabrica_bus=FakeBus)
+    assert rc == 9
+    err = capsys.readouterr().err
+    assert "Town01" in err and "./ncap/down_ncap.sh" in err
+
+
 def test_estabiliza_depois_de_carregar_o_mapa(monkeypatch):
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_PASSOS", 300)
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
-    r = run.executar(Cliente(m), opcoes(), log=lambda *a: None)
+    r = run.executar(Cliente(m), opcoes("--carregar-mapa"), log=lambda *a: None)
     assert m.ticks == 1 + 300 + 30         # ego + estabilização + medidos
     assert r["mapa_carregado"] is True and r["estabilizacao_mapa"]["n"] == 300
     assert r["tick"]["n"] == 25            # a estabilização não entra nas amostras
@@ -588,7 +620,7 @@ def test_laco_acima_do_passo_conta_o_trabalho_da_ponte():
 def test_load_world_avisa_para_reiniciar(monkeypatch):
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     linhas = []
-    run.executar(Cliente(Mundo(mapa="Carla/Maps/Town01")), opcoes(), log=linhas.append)
+    run.executar(Cliente(Mundo(mapa="Carla/Maps/Town01")), opcoes("--carregar-mapa"), log=linhas.append)
     assert any(l.startswith("AVISO: troca de mapa (load_world)") and "down_ncap" in l for l in linhas)
 
 
@@ -604,3 +636,39 @@ def test_main_publica_no_vcan0_por_padrao():
     assert run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(mundo), fabrica_bus=fabrica) == 0
     por_canal = {b.channel: len(b.enviados) for b in abertos}
     assert por_canal["vcan0"] == 30 * 6 + 3 and por_canal["vcan2"] == 0
+
+
+def test_destroy_que_devolve_false_e_refeito_pelo_id(monkeypatch):
+    """CARLA real (Etapa 3): ator criado no modo síncrono e ainda sem tick -> destroy()
+    devolve False ("already dead") e o ator FICA no mundo. A limpeza refaz pelo id com
+    client.apply_batch_sync([DestroyActor]), que vai direto ao servidor."""
+    lotes = []
+
+    class AtorTeimoso:
+        id, is_listening = 77, False
+
+        def destroy(self):
+            return False
+
+    class Comando:
+        @staticmethod
+        def DestroyActor(i):
+            return ("destroy", i)
+
+    class ClienteLote:
+        def apply_batch_sync(self, cmds):
+            lotes.append(cmds)
+            return [SimpleNamespace(error="")]
+
+    monkeypatch.setattr(run.carla, "command", Comando, raising=False)
+    m = Mundo()
+    run.limpar(m, ORIGINAL, [AtorTeimoso()], True, lambda *a: None, client=ClienteLote())
+    assert lotes == [[("destroy", 77)]]
+    assert m.aplicadas[-1] == ORIGINAL.tupla()
+
+
+def test_descrever_mostra_o_tempo_no_ar_do_servidor():
+    r = executar(Mundo())
+    assert "uso" in r["servidor"]
+    r["servidor"]["uso"] = {"pid": 1, "no_ar_s": 3420, "cpu_media_pct": 236.0, "cpu_s": 1}
+    assert "servidor no ar há 3420 s (57,0 min), CPU média 236 %" in run.descrever(r)

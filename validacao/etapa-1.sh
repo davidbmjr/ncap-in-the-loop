@@ -175,7 +175,7 @@ mutante ncap/run.py "${WORK}/run_sem_restaurar.py" \
 " "                pass
 "
 negativo_pytest "finally restaura as configurações (mutante: sem apply_settings(original))" \
-    run_sem_restaurar "test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim test_ctrl_c_no_meio_restaura_e_destroi test_erro_no_tick_restaura test_destroy_que_falha_nao_impede_a_restauracao test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois test_reta_insuficiente_recusa_antes_de_criar_o_ego" \
+    run_sem_restaurar "test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim test_ctrl_c_no_meio_restaura_e_destroi test_erro_no_tick_restaura test_destroy_que_falha_nao_impede_a_restauracao test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois test_reta_insuficiente_recusa_antes_de_criar_o_ego test_destroy_que_devolve_false_e_refeito_pelo_id" \
     tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_restaurar.py"
 mutante ncap/run.py "${WORK}/run_limpeza_interrompivel.py" \
     "        signal.signal(s, signal.SIG_IGN)" "        pass"
@@ -242,7 +242,7 @@ negativo_pytest "aviso de servidor com janela (mutante: sem a conferência)" \
 mutante ncap/servidor.py "${WORK}/servidor_conta_tudo.py" \
     '    return [l for l in linhas if _tipo(l) == "binario"]' '    return [l for l in linhas if _tipo(l)]'
 negativo_pytest "2 linhas por servidor (mutante: conta o .sh como outro servidor)" \
-    servidor_conta_tudo "test_par_real_sh_e_binario_nao_gera_aviso test_up_ncap_com_porta_explicita test_dois_servidores_contam_so_os_binarios test_outros_processos_com_o_nome_na_linha_nao_contam test_nenhum_servidor test_estado" \
+    servidor_conta_tudo "test_par_real_sh_e_binario_nao_gera_aviso test_up_ncap_com_porta_explicita test_dois_servidores_contam_so_os_binarios test_outros_processos_com_o_nome_na_linha_nao_contam test_nenhum_servidor test_estado test_estado_chama_o_ps_com_o_pid_do_binario" \
     tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_conta_tudo.py"
 mutante ncap/servidor.py "${WORK}/servidor_por_texto.py" \
     '    return [l for l in linhas if _tipo(l) == "binario"]' '    return [l for l in linhas if BINARIO in l]'
@@ -598,6 +598,6 @@ else
 fi
 
 echo
-if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/etapa-1/)"
-else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/etapa-1/)"; fi
+if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em ${EVID#"${REPO}/"}/)"
+else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em ${EVID#"${REPO}/"}/)"; fi
 exit $(( FALHAS > 0 ? 1 : 0 ))

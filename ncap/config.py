@@ -47,11 +47,20 @@ RETA_DISTANCIA_M = 200.0      # PROPOSTA: trecho à frente que tem que ser reto
 RETA_PASSO_M = 5.0            # PROPOSTA: espaçamento dos waypoints nessa busca
 # Etapa 2 (revisão): o "andando" de 5000 passos a 0,5 de acelerador chegava a 64 km/h,
 # saía da reta (~440 m) e batia no guard-rail. Agora ele tem um limite de velocidade
-# (ncap/piloto.py; a Etapa 3 troca pelo piloto PI) e a reta exigida no spawn cobre a
-# execução inteira: max(RETA_DISTANCIA_M, v_max x passos x passo + RETA_MARGEM_M).
+# (o piloto PI do ncap/piloto.py) e a reta exigida no spawn cobre a execução inteira:
+# max(RETA_DISTANCIA_M, v_max x passos x passo + RETA_MARGEM_M).
 VELOCIDADE_ANDANDO_KMH = 30.0  # PROPOSTA: limite do "andando" (0 = sem limite, acelerador constante)
-PILOTO_KP = 0.1               # PROPOSTA: ganho do limitador, em acelerador por km/h de erro
 RETA_MARGEM_M = 30.0          # PROPOSTA: reta além da distância máxima da execução
+
+# --- Piloto PI de velocidade (Etapa 3; ncap/piloto.py) -------------------------------
+# PROPOSTA: ganhos sobre o erro em km/h; saída u > 0 = acelerador, u < 0 = freio.
+# Anti-windup: integração condicional (congela saturado no sentido do erro) e o
+# integrador limitado a PILOTO_INTEGRAL_MAX (km/h·s).
+PILOTO_KP = 0.1               # PROPOSTA: acelerador por km/h de erro
+PILOTO_KI = 0.05              # PROPOSTA: acelerador por km/h·s de erro acumulado
+PILOTO_ACEL_MAX = 1.0         # PROPOSTA: acelerador máximo (medido: ~4,3 m/s² médios de 0 a 80 km/h)
+PILOTO_FREIO_MAX = 0.3        # PROPOSTA: freio máximo do piloto (só para segurar a velocidade)
+PILOTO_INTEGRAL_MAX = 20.0    # PROPOSTA: |integral| máximo, em km/h·s (= acel_max / ki)
 RETA_DESVIO_MAX_GRAUS = 1.0   # PROPOSTA: desvio de guinada máximo para a reta valer
 
 # --- Barramentos (--bus) -------------------------------------------------------------
@@ -66,6 +75,7 @@ BUS_PADRAO = "vcan"
 # --- Saída ---------------------------------------------------------------------------
 EVIDENCIAS_ETAPA_1 = "validacao/evidencias/etapa-1"
 EVIDENCIAS_ETAPA_2 = "validacao/evidencias/etapa-2"
+EVIDENCIAS_ETAPA_3 = "validacao/evidencias/etapa-3"
 
 # --- Ponte: estado do veículo no CAN (Etapa 2) -------------------------------------
 # Layout, ciclos (GenMsgCycleTime) e faixas no DBC; a ponte (ncap/ponte.py) lê daqui.
@@ -98,3 +108,36 @@ TOL_VELOCIDADE_LSB = 1.0
 PASSOS_VELOCIDADE = 1000
 # PROPOSTA: abaixo disso o teste de velocidade seria trivial (ego quase parado).
 VELOCIDADE_MIN_TESTE_KMH = 20.0
+
+# --- CCRs (Etapa 3): Euro NCAP TEST PROTOCOL – AEB Car-to-Car systems -----------------
+# Referência: versão 4.3.1, fevereiro de 2024 ("Implementation 2023"). Os valores com
+# seção (§) vêm do protocolo; os marcados PROPOSTA são escolha nossa.
+PROTOCOLO = {"nome": "Euro NCAP TEST PROTOCOL - AEB Car-to-Car systems", "versao": "4.3.1",
+             "data": "2024-02", "implementacao": "2023"}
+CCRS_TTC_T0_S = 4.0           # §4.1.1: T0 (início do teste) = TTC 4 s
+CCRS_VELOCIDADE_MIN_KMH = 10.0  # §8.2.2.1: CCRs AEB de 10 a 80 km/h, de 5 em 5 km/h
+CCRS_VELOCIDADE_MAX_KMH = 80.0  # §8.2.2.1
+CCRS_TOL_VUT_KMH = (0.0, 1.0)   # §8.4.2: velocidade do VUT "+1,0 km/h" -> faixa [v, v + 1,0]
+CCRS_TOL_GVT_KMH = 1.0        # §8.4.2: velocidade do GVT ±1,0 km/h (alvo parado: |v| <= 1)
+CCRS_TOL_LATERAL_M = 0.05     # §8.4.2 e §3.3.1: CCR, 0 ± 0,05 m (eixo dianteiro do VUT x traseira do GVT)
+CCRS_RESOLUCAO_KMH = 0.1      # §4.2: velocidades registradas com 0,1 km/h
+# PROPOSTA: o protocolo só tem tolerância de guinada no CCFtap (0 ± 1,0 °/s, §8.4.2);
+# aplicamos o mesmo valor ao CCR.
+CCRS_TOL_GUINADA_GRAUS_S = 1.0
+CCRS_VELOCIDADE_PADRAO_KMH = 50.0  # PROPOSTA: topo da faixa AEB + FCW (10-50 km/h, §8.2.2.1)
+CCRS_SETPOINT_ACIMA_KMH = 0.5  # PROPOSTA: o piloto mira o meio da faixa [v, v + 1]
+CCRS_ALVO_BLUEPRINT = "vehicle.lincoln.mkz_2020"  # PROPOSTA: o GVT (§5) é um carro comum no CARLA
+CCRS_ALVO_FREIO_DE_MAO = True  # PROPOSTA: alvo com física ligada e freio de mão (a batida é física)
+# PROPOSTA: distância de aceleração = v²/(2·A) + v·T_ESTAB (medido: 50,5 km/h na faixa
+# em 62 m e 80,5 km/h em 103 m, com o PI e acelerador até 1,0)
+CCRS_A_ACEL = 2.0             # PROPOSTA: m/s² (medido ~4,3 m/s² de 0 a 80 km/h)
+CCRS_T_ESTAB_S = 3.0          # PROPOSTA: s na velocidade antes do T0
+CCRS_FOLGA_M = 10.0           # PROPOSTA: m além de d_acel + v·TTC(T0)
+CCRS_COMPRIMENTOS_M = 6.0     # PROPOSTA: meia caixa do ego + meia do alvo, para a reta (antes de criar os atores)
+CCRS_TETO_EXTRA_S = 2.0       # PROPOSTA: teto de passos = tempo previsto até o alvo + isto
+CCRS_PARADO_KMH = 0.1         # PROPOSTA: abaixo disto, o ego parou (fim sem contato)
+# Repetições ("mesmo resultado em 5 repetições", ROADMAP). PROPOSTA: mesmo veredito,
+# V_impact a até a resolução (§4.2) da mediana e o passo do impacto a até 1 passo dela.
+REPETICOES_N = 5              # PROPOSTA (ROADMAP: 5 repetições)
+REPETICAO_TOL_KMH = 0.1       # PROPOSTA: = CCRS_RESOLUCAO_KMH
+REPETICAO_TOL_PASSOS = 1      # PROPOSTA

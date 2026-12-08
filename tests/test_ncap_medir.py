@@ -210,3 +210,38 @@ def test_laco_overruns_no_tempo_real_reprovam():
 
 def test_saida_padrao_e_a_da_etapa_2():
     assert medir.argumentos([]).saida == "validacao/evidencias/etapa-2"
+
+
+def test_renderizacao_e_repassada_ao_run(monkeypatch, tmp_path):
+    """Etapa 3 (item 8): medir nos dois modos; o padrão continua "desligar"."""
+    assert medir.argumentos([]).renderizacao == "desligar"
+    assert medir.argumentos(["--renderizacao", "manter"]).renderizacao == "manter"
+    vistos = []
+
+    class Para(Exception):
+        pass
+
+    def executar(client, op, log, bus):
+        vistos.append(op.renderizacao)
+        raise Para
+
+    monkeypatch.setattr(medir.run, "executar", executar)
+    with pytest.raises(Para):
+        medir.medir(None, 0.010, 30, str(tmp_path), print, renderizacao="manter")
+    assert vistos == ["manter"]
+
+
+def test_resumo_mostra_tempo_no_ar_e_cpu_do_servidor_no_inicio_e_no_fim():
+    m = [medicao([2.0, 3.0, 2.5, 4.0])]
+    proc = {"linha": LINHA_LOW, "processos": [LINHA_LOW], "avisos": [],
+            "uso": {"pid": 65052, "no_ar_s": 32, "cpu_media_pct": 232.0, "cpu_s": 74}}
+    rel = relatorio(estado(), estado(), m, servidor=proc)
+    rel["servidor_uso_fim"] = {"pid": 65052, "no_ar_s": 152, "cpu_media_pct": 180.0, "cpu_s": 274}
+    texto = medir.texto_resumo(rel)
+    assert "servidor (início): no ar há 32 s (0,5 min), CPU média 232 % desde a subida" in texto
+    assert "servidor (fim):    no ar há 152 s (2,5 min), CPU média 180 % desde a subida" in texto
+
+
+def test_resumo_sem_uso_do_servidor_nao_quebra():
+    texto = medir.texto_resumo(relatorio(estado(), estado(), [medicao([2.0, 3.0, 2.5, 4.0])]))
+    assert "servidor (início): tempo no ar desconhecido" in texto

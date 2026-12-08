@@ -188,3 +188,34 @@ def test_virando_a_esquerda_sinais_iso(carla_cliente):
                for d in ultimos(0x130))
     assert all(d["WS_FR"] > d["WS_FL"] for d in ultimos(0x111))
     assert r["ponte"]["bitola_m"] == pytest.approx(1.6, abs=0.3)
+
+
+def sobras(cliente):
+    w = cliente.get_world()
+    w.wait_for_tick(5.0)          # o snapshot atrasa 1 frame depois de uma destruição
+    atores = w.get_actors()
+    return [a.type_id for a in atores if a.type_id.startswith(("vehicle.", "sensor."))]
+
+
+def test_ccrs_50_kmh_reprova_em_velocidade_cheia(carla_cliente, tmp_path):
+    """Etapa 3 (Pronto quando): sem ECU, o ego bate no alvo parado em velocidade cheia."""
+    antes, _ = estado(carla_cliente)
+    saida = tmp_path / "ccrs.json"
+    p = rodar(["--cenario", "ccrs", "--velocidade", "50", "--json", str(saida)])
+    assert p.returncode == 7, p.stdout + p.stderr
+    c = json.loads(saida.read_text(encoding="utf-8"))["ccrs"]
+    assert c["veredito"] == "reprovado" and c["motivos"] == []
+    assert c["impacto"]["outro"] == config.CCRS_ALVO_BLUEPRINT and c["impacto_velocidade_cheia"]
+    assert 50.0 <= c["impacto"]["v_impacto_kmh"] <= 51.0
+    assert all(t["ok"] for t in c["tolerancias"].values()), c["tolerancias"]
+    assert estado(carla_cliente)[0] == antes and sobras(carla_cliente) == []
+
+
+def test_ccrs_alvo_na_faixa_vizinha_nao_bate_e_e_invalido(carla_cliente, tmp_path):
+    saida = tmp_path / "vizinha.json"
+    p = rodar(["--cenario", "ccrs", "--velocidade", "50", "--alvo-lateral", "3.5", "--json", str(saida)])
+    assert p.returncode == 8, p.stdout + p.stderr
+    c = json.loads(saida.read_text(encoding="utf-8"))["ccrs"]
+    assert c["impacto"] is None and c["veredito"] == "inválido"
+    assert c["tolerancias"]["lateral"]["ok"] is False
+    assert sobras(carla_cliente) == []

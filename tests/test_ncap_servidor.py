@@ -55,7 +55,33 @@ def test_processos_pelo_comando():
 
 
 def test_estado():
-    e = servidor.estado("localhost", 2000, comando=["printf", "%s\\n", SH, BIN])
-    assert e == {"processos": [SH, BIN], "linha": BIN, "avisos": []}
+    e = servidor.estado("localhost", 2000, comando=["printf", "%s\\n", SH, BIN],
+                        comando_ps=["printf", "  3420   236    8070\\n"])
+    assert e == {"processos": [SH, BIN], "linha": BIN, "avisos": [],
+                 "uso": {"pid": 65052, "no_ar_s": 3420, "cpu_media_pct": 236.0, "cpu_s": 8070}}
     remoto = servidor.estado("10.0.0.5", 2000)
     assert remoto["linha"] is None and "remoto" in remoto["avisos"][0]
+
+
+def test_uso_tempo_no_ar_e_cpu_do_binario():
+    """Etapa 3: o desempenho cai com o tempo de uso do servidor (57 min e o etapa-2.sh
+    inteiro: p99 do laço de 1,9 para ~8 ms). O relatório registra o tempo no ar e a CPU."""
+    u = servidor.uso(65052, comando=["printf", "     32   232     74\\n"])
+    assert u == {"pid": 65052, "no_ar_s": 32, "cpu_media_pct": 232.0, "cpu_s": 74}
+    assert servidor.uso(65052, comando=["false"]) is None
+    assert servidor.uso(None) is None
+    assert servidor.descrever_uso(u) == "no ar há 32 s (0,5 min), CPU média 232 % desde a subida"
+    assert servidor.descrever_uso({"pid": 1, "no_ar_s": 3420, "cpu_media_pct": 236.0, "cpu_s": 1}) \
+        == "no ar há 3420 s (57,0 min), CPU média 236 % desde a subida"
+    assert servidor.descrever_uso(None) == "tempo no ar desconhecido"
+
+
+def test_estado_chama_o_ps_com_o_pid_do_binario():
+    vistos = []
+
+    def ps(pid):
+        vistos.append(pid)
+        return ["printf", "1 2 3\\n"]
+
+    servidor.estado("localhost", 2000, comando=["printf", "%s\\n", SH, BIN], comando_ps=ps)
+    assert vistos == [65052]

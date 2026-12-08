@@ -325,18 +325,36 @@ def test_carrega_o_town04_so_se_for_outro_mapa(monkeypatch):
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
     c = Cliente(m)
-    run.executar(c, opcoes(), log=lambda *a: None)
+    run.executar(c, opcoes("--carregar-mapa"), log=lambda *a: None)   # Etapa 3: só com a opção
     assert c.mapas_carregados == ["Town04"]
     c2 = Cliente(Mundo())
     run.executar(c2, opcoes(), log=lambda *a: None)
     assert c2.mapas_carregados == []
 
 
+def test_mapa_errado_e_recusado_sem_load_world():
+    """Etapa 3: o run.py só CONFERE o mapa (o up_ncap já sobe no Town04); outro mapa é
+    recusado antes de mexer nas configurações, sem load_world."""
+    m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
+    c = Cliente(m)
+    with pytest.raises(run.MapaErrado, match="up_ncap"):
+        run.executar(c, opcoes(), log=lambda *a: None)
+    assert c.mapas_carregados == [] and m.aplicadas == [] and m.atores == []
+
+
+def test_main_mapa_errado_sai_com_9(capsys):
+    rc = run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(Mundo(mapa="Carla/Maps/Town01")),
+                  fabrica_bus=FakeBus)
+    assert rc == 9
+    err = capsys.readouterr().err
+    assert "Town01" in err and "./ncap/down_ncap.sh" in err
+
+
 def test_estabiliza_depois_de_carregar_o_mapa(monkeypatch):
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_PASSOS", 300)
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
-    r = run.executar(Cliente(m), opcoes(), log=lambda *a: None)
+    r = run.executar(Cliente(m), opcoes("--carregar-mapa"), log=lambda *a: None)
     assert m.ticks == 1 + 300 + 30         # ego + estabilização + medidos
     assert r["mapa_carregado"] is True and r["estabilizacao_mapa"]["n"] == 300
     assert r["tick"]["n"] == 25            # a estabilização não entra nas amostras
@@ -590,7 +608,7 @@ def test_laco_acima_do_passo_conta_o_trabalho_da_ponte():
 def test_load_world_avisa_para_reiniciar(monkeypatch):
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     linhas = []
-    run.executar(Cliente(Mundo(mapa="Carla/Maps/Town01")), opcoes(), log=linhas.append)
+    run.executar(Cliente(Mundo(mapa="Carla/Maps/Town01")), opcoes("--carregar-mapa"), log=linhas.append)
     assert any(l.startswith("AVISO: troca de mapa (load_world)") and "down_ncap" in l for l in linhas)
 
 

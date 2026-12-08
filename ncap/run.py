@@ -6,7 +6,9 @@ Uso:  python -m ncap.run [--cenario parado|andando] [--passos N] [--realtime]
 O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   1. guarda as configurações do mundo e recusa um servidor que já esteja em
      modo síncrono (outro cliente avançando, ou sessão anterior travada);
-  2. carrega o mapa (Town04) se for outro; o mapa NÃO volta ao anterior no fim;
+  2. confere o mapa (Town04): se for outro, recusa (código 9) sem load_world, porque o
+     up_ncap já sobe no mapa e trocar = reiniciar o servidor. --carregar-mapa faz o
+     load_world (com a estabilização); o mapa NÃO volta ao anterior no fim;
   3. liga o modo síncrono com o passo do config.py e no_rendering_mode=True;
   4. cria só o ego (role_name "hero"), parado ou andando com limite de velocidade
      (ncap/piloto.py; --velocidade-max 0 = acelerador constante), e um sensor de
@@ -23,7 +25,8 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
 
 Códigos de saída: 0 ok; 1 erro; 2 --bus não implementado; 3 servidor já
 síncrono; 4 barramento CAN indisponível; 5 reta insuficiente para o "andando";
-6 colisão (execução reprovada; o JSON é gravado); 130 interrompido (depois da limpeza).
+6 colisão (execução reprovada; o JSON é gravado); 9 mapa errado;
+130 interrompido (depois da limpeza).
 """
 import argparse
 import datetime
@@ -42,11 +45,15 @@ from ncap import servidor as servidor_local
 from ncap.tempo_real import RelogioTempoReal
 
 OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
-RETA_INSUFICIENTE, COLISAO = 5, 6
+RETA_INSUFICIENTE, COLISAO, MAPA_ERRADO = 5, 6, 9
 
 
 class ServidorSincrono(RuntimeError):
     """O servidor já está em modo síncrono antes de começarmos."""
+
+
+class MapaErrado(RuntimeError):
+    """O servidor está em outro mapa (sem --carregar-mapa, o run.py não troca)."""
 
 
 class RetaInsuficiente(RuntimeError):
@@ -143,9 +150,16 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         raise ServidorSincrono(
             "o servidor já está em modo síncrono: outro cliente pode estar avançando a "
             "simulação, ou uma sessão anterior travou. Reinicie o servidor do CARLA.")
+    if _nome_mapa(world) != op.mapa and not op.carregar_mapa:
+        # Etapa 3: só confere. O up_ncap já sobe no mapa (Engine.ini no HOME do servidor);
+        # trocar de mapa = reiniciar o servidor (o load_world já derrubou o CARLA 0.9.15).
+        raise MapaErrado(
+            "o servidor está no %s, e o teste pede o %s. Reinicie o servidor no mapa certo: "
+            "./ncap/down_ncap.sh && UP_NCAP_MAPA=%s ./ncap/up_ncap.sh  (ou --carregar-mapa, "
+            "com o risco de queda do load_world)" % (_nome_mapa(world), op.mapa, op.mapa))
     atores, configurou, carregou = [], False, False
     try:
-        if _nome_mapa(world) != op.mapa:
+        if _nome_mapa(world) != op.mapa:      # só com --carregar-mapa
             log("carregando o mapa %s (estava %s)..." % (op.mapa, _nome_mapa(world)))
             log("AVISO: troca de mapa (load_world). No CARLA 0.9.15 ela já derrubou o servidor "
                 "(problema conhecido), nas duas vezes depois de outras execuções do run.py; "
@@ -348,6 +362,9 @@ def argumentos(argv=None):
     p.add_argument("--sem-ponte", action="store_true",
                    help="não publica o estado do ego no CAN (mede só o tick, como na Etapa 1)")
     p.add_argument("--mapa", default=config.MAPA)
+    p.add_argument("--carregar-mapa", action="store_true",
+                   help="faz load_world se o servidor estiver em outro mapa (padrão: recusa; "
+                        "o load_world já derrubou o CARLA 0.9.15)")
     p.add_argument("--host", default=config.HOST)
     p.add_argument("--porta", type=int, default=config.PORTA)
     p.add_argument("--blueprint", default=config.EGO_BLUEPRINT)
@@ -389,6 +406,9 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
     except RetaInsuficiente as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return RETA_INSUFICIENTE
+    except MapaErrado as erro:
+        print("ERRO: %s" % erro, file=sys.stderr)
+        return MAPA_ERRADO
     except KeyboardInterrupt:
         print("interrompido; servidor restaurado.", file=sys.stderr)
         return INTERROMPIDO

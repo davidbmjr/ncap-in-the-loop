@@ -215,14 +215,14 @@ negativo_pytest "reta suficiente para o andando inteiro (mutante: não confere)"
     "test_reta_insuficiente_recusa_antes_de_criar_o_ego test_reta_insuficiente_vale_tambem_com_spawn_explicito test_main_reta_insuficiente_sai_com_5" \
     tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_reta.py"
 mutante ncap/run.py "${WORK}/run_sem_limite.py" \
-    '            if limite is not None:     # limite de velocidade' '            if False:     # limite de velocidade'
+    '            if pi is not None:         # piloto PI' '            if False:         # piloto PI'
 negativo_pytest "limite de velocidade no andando (mutante: acelerador constante)" run_sem_limite \
     test_andando_limita_a_velocidade tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_limite.py"
 mutante ncap/medir_desempenho.py "${WORK}/medir_ignora_colisao.py" \
     '    return run.COLISAO if rel.get("colisoes") else run.OK' '    return run.OK'
 negativo_pytest "medir_desempenho: colisão reprova (mutante: código 0 com colisão)" medir_ignora_colisao \
     test_colisao_aparece_no_resumo_e_reprova tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_ignora_colisao.py"
-esperar "piloto provisório (limite de velocidade; a Etapa 3 troca pelo PI)" pytest_com tests/test_ncap_piloto.py piloto
+esperar "piloto PI (limite de velocidade do andando; Etapa 3)" pytest_com tests/test_ncap_piloto.py piloto
 chk_help() { "${PY}" -m ncap.run --help > "${EVID}/run_help.txt" 2>&1 && grep -q -- "--sem-ponte" "${EVID}/run_help.txt" \
     && grep -q -- "--bus {vcan,valuecan}" "${EVID}/run_help.txt"; }
 esperar "--help lista --sem-ponte e --bus" chk_help

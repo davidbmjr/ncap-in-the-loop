@@ -271,6 +271,9 @@ def main(argv=None):
     except run.ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return run.SERVIDOR_SINCRONO
+    except run.MapaErrado as erro:
+        print("ERRO: %s" % erro, file=sys.stderr)
+        return run.MAPA_ERRADO
     except KeyboardInterrupt:
         print("interrompido; servidor restaurado.", file=sys.stderr)
         return run.INTERROMPIDO

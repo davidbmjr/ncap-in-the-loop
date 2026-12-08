@@ -45,6 +45,14 @@ ACELERADOR_ANDANDO = 0.5      # PROPOSTA: acelerador constante do cenário "anda
 SPAWN_INDICE = None
 RETA_DISTANCIA_M = 200.0      # PROPOSTA: trecho à frente que tem que ser reto
 RETA_PASSO_M = 5.0            # PROPOSTA: espaçamento dos waypoints nessa busca
+# Etapa 2 (revisão): o "andando" de 5000 passos a 0,5 de acelerador chegava a 64 km/h,
+# saía da reta (~440 m) e batia no guard-rail. Agora ele tem um limite de velocidade
+# (ncap/piloto.py; a Etapa 3 troca pelo piloto PI) e a reta exigida no spawn cobre a
+# execução inteira: max(RETA_DISTANCIA_M, v_max x passos x passo + RETA_MARGEM_M).
+VELOCIDADE_ANDANDO_KMH = 30.0  # PROPOSTA: limite do "andando" (0 = sem limite, acelerador constante)
+PILOTO_KP = 0.1               # PROPOSTA: ganho do limitador, em acelerador por km/h de erro
+RETA_MARGEM_M = 30.0          # PROPOSTA: reta além da distância máxima da execução
+RETA_DESVIO_MAX_GRAUS = 1.0   # PROPOSTA: desvio de guinada máximo para a reta valer
 
 # --- Barramentos (--bus) -------------------------------------------------------------
 # CLAUDE.md: vcan0 = veículo, vcan2 = radar ARS408 emulado; na ValueCAN 4-2,
@@ -57,3 +65,36 @@ BUS_PADRAO = "vcan"
 
 # --- Saída ---------------------------------------------------------------------------
 EVIDENCIAS_ETAPA_1 = "validacao/evidencias/etapa-1"
+EVIDENCIAS_ETAPA_2 = "validacao/evidencias/etapa-2"
+
+# --- Ponte: estado do veículo no CAN (Etapa 2) -------------------------------------
+# Layout, ciclos (GenMsgCycleTime) e faixas no DBC; a ponte (ncap/ponte.py) lê daqui.
+DBC_VEICULO = "ncap/dbc/veiculo.dbc"
+# Contador de 0 a 14, como no perfil P01 do AUTOSAR E2E (15 reservado).
+# PROPOSTA: a escolha do perfil P01 (o DBC traz [0|14]).
+CONTADOR_MAX = 14
+
+# Critério do laço completo (envio + tick + leitura + codificação), por execução.
+# PROPOSTA (plano da Etapa 2, D1): p99 < 7 ms (a REGRA_PASSO aplicada ao laço);
+# laços acima do passo <= 0,1 % das amostras; máximo < 2 passos; no --realtime,
+# overruns após o aquecimento <= 0,1 % e atraso máximo < 1 passo.
+CRITERIO_LACO = {
+    "p99_max_s": 0.007,
+    "fracao_acima_do_passo_max": 0.001,
+    "max_em_passos": 2.0,
+    "fracao_overruns_max": 0.001,
+    "atraso_max_em_passos": 1.0,
+}
+
+# Períodos no vcan0 (candump -ta, só no --realtime), relativos ao ciclo de cada ID.
+# PROPOSTA (plano da Etapa 2, D3): média = ciclo ± 1 %; p1 e p99 = ciclo ± 10 %;
+# máximo < 2 ciclos (nenhum quadro perdido).
+TOL_PERIODO = {"media_rel": 0.01, "p1_p99_rel": 0.10, "max_em_ciclos": 2.0}
+
+# Velocidade no CAN x get_velocity() do mesmo passo, com acelerador constante.
+# PROPOSTA: até 1 LSB do VehicleSpeed (o cantools arredonda: o erro esperado é <= 0,5 LSB).
+TOL_VELOCIDADE_LSB = 1.0
+# PROPOSTA: 1000 passos (10 s) com acelerador 0,5: o ego passa de 20 km/h.
+PASSOS_VELOCIDADE = 1000
+# PROPOSTA: abaixo disso o teste de velocidade seria trivial (ego quase parado).
+VELOCIDADE_MIN_TESTE_KMH = 20.0

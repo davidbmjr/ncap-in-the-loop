@@ -102,3 +102,111 @@ def test_resumo_mostra_o_servidor_e_os_avisos():
 def test_resumo_sem_passo_pede_decisao():
     texto = medir.texto_resumo(relatorio(estado(), estado(), [medicao([2.0, 30.0, 2.5, 4.0])]))
     assert "DECISÃO: nenhum passo cabe (pior p99 30.00 ms)" in texto
+
+
+# --- Etapa 2: laço completo e critério ---------------------------------------------------------
+
+def estat(p99, maximo=None, media=1.0):
+    return {"n": 4980, "media_ms": media, "p50_ms": media, "p95_ms": p99, "p99_ms": p99,
+            "max_ms": maximo if maximo is not None else p99 * 2}
+
+
+def com_laco(r, p99_laco, max_laco=None, acima=0, atraso=0.0):
+    r = dict(r, laco=estat(p99_laco, max_laco), laco_acima_do_passo=acima,
+             laco_menos_tick=estat(0.3, 0.9, media=0.2))
+    if r["tempo_real"]:
+        r["tempo_real"] = dict(r["tempo_real"], atraso_max_apos_aquecimento_ms=atraso)
+    r["ponte"] = {"leitura": estat(0.05), "codificacao": estat(0.1), "envio": estat(0.04),
+                  "getters": {"get_light_state": estat(0.02), "get_velocity": estat(0.001)},
+                  "quadros": {"0x110": 4980, "0x150": 498}, "saturacoes": {}, "erros_envio": 0}
+    return r
+
+
+def medicao_laco(p99s_laco, maximos=(4.0, 4.0, 4.0, 4.0), acimas=(0, 0, 0, 0), overruns=(0, 0)):
+    m = medicao([1.0, 1.1, 1.2, 1.3])
+    m["resultados"][2]["tempo_real"] = {"overruns": overruns[0], "overruns_apos_aquecimento": overruns[0],
+                                        "atraso_max_ms": 0.5}
+    m["resultados"][3]["tempo_real"] = {"overruns": overruns[1], "overruns_apos_aquecimento": overruns[1],
+                                        "atraso_max_ms": 0.5}
+    m["resultados"] = [com_laco(r, p, mx, a) for r, p, mx, a in zip(m["resultados"], p99s_laco, maximos, acimas)]
+    return m
+
+
+def relatorio_laco(m):
+    rel = relatorio(estado(), estado(), [m])
+    rel["criterio_laco_limites"] = dict(medir.config.CRITERIO_LACO)
+    rel["criterio_laco"] = medir.criterio_laco(m["resultados"])
+    return rel
+
+
+def test_resumo_mostra_laco_custo_da_ponte_e_confirma_o_passo():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8])
+    texto = medir.texto_resumo(relatorio_laco(m))
+    linha = next(l for l in texto.splitlines() if l.startswith("andando_tempo_real_10ms") and "0.300" in l)
+    assert linha.split()[1:5] == ["1.30", "1.00", "1.80", "4.00"]          # tick p99, laço méd/p99/máx
+    assert "get_light_state" in texto and "leitura" in texto and "erros de envio 0" in texto
+    assert "LAÇO: passo de 10 ms confirmado" in texto
+    assert "SEM a ECU" in texto and "Etapa 6" in texto
+
+
+def test_resumo_mostra_as_saturacoes_de_todas_as_execucoes():
+    """Saturações por execução na tabela do laço (não só as da 1ª, como no custo da ponte)."""
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8])
+    m["resultados"][1]["ponte"] = dict(m["resultados"][1]["ponte"], saturacoes={"LongAccel": 4, "LatAccel": 2})
+    texto = medir.texto_resumo(relatorio_laco(m))
+    cab = next(l for l in texto.splitlines() if "laço p99" in l)
+    assert cab.split()[-1] == "saturações"
+    sat = {l.split()[0]: l.split()[-1] for l in texto.splitlines() if l.split()[:1] and l.split()[0] in
+           ("parado_livre_10ms", "andando_livre_10ms") and len(l.split()) == 9}
+    assert sat == {"parado_livre_10ms": "0", "andando_livre_10ms": "LatAccel:2,LongAccel:4"}
+
+
+def test_colisao_aparece_no_resumo_e_reprova():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8])
+    for r in m["resultados"]:
+        r["colisoes"] = {"n": 0, "primeira": None, "outros": []}
+    rel = relatorio_laco(m)
+    rel["colisoes"] = medir.colisoes(m["resultados"])
+    assert "colisões: nenhuma" in medir.texto_resumo(rel)
+    assert medir.codigo_saida(rel) == 0
+    m["resultados"][1]["colisoes"] = {"n": 925, "primeira": {"passo": 3788, "frame": 1, "outro": "static.guardrail"},
+                                      "outros": ["static.guardrail"]}
+    rel["colisoes"] = medir.colisoes(m["resultados"])
+    texto = medir.texto_resumo(rel)
+    assert "COLISÃO: andando_livre_10ms (925 eventos, 1º no passo 3788 com static.guardrail): execução REPROVADA" in texto
+    assert medir.codigo_saida(rel) == medir.run.COLISAO
+
+
+def test_laco_que_nao_cabe_tem_prioridade_no_codigo_de_saida():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8], maximos=(4.0, 21.0, 4.0, 4.0))
+    m["resultados"][1]["colisoes"] = {"n": 1, "primeira": {"passo": 1, "frame": 1, "outro": "x"}, "outros": ["x"]}
+    rel = relatorio_laco(m)
+    rel["colisoes"] = medir.colisoes(m["resultados"])
+    assert medir.codigo_saida(rel) == medir.NENHUM_PASSO
+
+
+def test_laco_com_pico_acima_de_2_passos_nao_cabe():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8], maximos=(4.0, 21.0, 4.0, 4.0))
+    rel = relatorio_laco(m)
+    assert rel["criterio_laco"]["ok"] is False
+    texto = medir.texto_resumo(rel)
+    assert "LAÇO NÃO CABE: andando_livre_10ms: maximo" in texto
+    assert "maximo 21.00/20.00 REPROVADO" in texto
+
+
+def test_laco_reprova_mesmo_com_p99_baixo_se_os_picos_passam_do_passo():
+    """O critério não olha só o p99: 6 laços acima do passo em 4980 reprovam."""
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8], acimas=(0, 0, 6, 0))
+    c = medir.criterio_laco(m["resultados"])
+    assert not c["ok"]
+    assert not c["execucoes"]["parado_tempo_real_10ms"]["itens"]["acima_do_passo"]["ok"]
+
+
+def test_laco_overruns_no_tempo_real_reprovam():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8], overruns=(0, 9))
+    c = medir.criterio_laco(m["resultados"])
+    assert not c["ok"] and not c["execucoes"]["andando_tempo_real_10ms"]["itens"]["overruns"]["ok"]
+
+
+def test_saida_padrao_e_a_da_etapa_2():
+    assert medir.argumentos([]).saida == "validacao/evidencias/etapa-2"

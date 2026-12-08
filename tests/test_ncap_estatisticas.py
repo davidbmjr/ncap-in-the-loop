@@ -79,3 +79,42 @@ def test_empate_fica_com_o_menor_indice():
     faixas = {"a": [0] * 5, "b": [0] * 5}
     indice, _ = reta.escolher_ponto_reto(list(faixas), lambda p: FakeWaypoint(faixas[p]), 20, 5)
     assert indice == 0
+
+
+# --- critério do laço (Etapa 2, D1) --------------------------------------------------------
+
+def execucao(p99=1.5, maximo=4.0, acima=0, n=4980, tempo_real=None):
+    r = {"passo_s": 0.010, "laco": {"n": n, "p99_ms": p99, "max_ms": maximo}, "laco_acima_do_passo": acima,
+         "tempo_real": None}
+    if tempo_real is not None:
+        ov, atraso = tempo_real
+        r["tempo_real"] = {"overruns": ov, "overruns_apos_aquecimento": ov, "atraso_max_ms": atraso,
+                           "atraso_max_apos_aquecimento_ms": atraso}
+    return r
+
+
+def test_criterio_do_laco_passa_com_folga():
+    a = estatisticas.avaliar_laco(execucao(tempo_real=(0, 0.0)))
+    assert a["ok"] and set(a["itens"]) == {"p99", "acima_do_passo", "maximo", "overruns", "atraso_max"}
+
+
+def test_criterio_livre_nao_tem_itens_de_tempo_real():
+    assert set(estatisticas.avaliar_laco(execucao())["itens"]) == {"p99", "acima_do_passo", "maximo"}
+
+
+@pytest.mark.parametrize("kw, item", [
+    (dict(p99=7.0), "p99"),                         # p99 < 7 ms, estrito
+    (dict(acima=5), "acima_do_passo"),              # <= 0,1 % de 4980 = 4,98
+    (dict(maximo=20.0), "maximo"),                  # < 2 passos, estrito
+    (dict(tempo_real=(5, 1.0)), "overruns"),        # <= 0,1 %
+    (dict(tempo_real=(1, 10.0)), "atraso_max"),     # < 1 passo, estrito
+])
+def test_criterio_do_laco_reprova_cada_item(kw, item):
+    a = estatisticas.avaliar_laco(execucao(**kw))
+    assert not a["ok"]
+    assert [k for k, v in a["itens"].items() if not v["ok"]] == [item]
+
+
+def test_criterio_aceita_picos_raros():
+    """4 laços acima do passo em 4980 e um máximo de 15 ms: dentro (picos isolados da Etapa 1)."""
+    assert estatisticas.avaliar_laco(execucao(acima=4, maximo=15.0, tempo_real=(4, 5.0)))["ok"]

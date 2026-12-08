@@ -175,7 +175,7 @@ mutante ncap/run.py "${WORK}/run_sem_restaurar.py" \
 " "                pass
 "
 negativo_pytest "finally restaura as configurações (mutante: sem apply_settings(original))" \
-    run_sem_restaurar "test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim test_ctrl_c_no_meio_restaura_e_destroi test_erro_no_tick_restaura test_destroy_que_falha_nao_impede_a_restauracao test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois" \
+    run_sem_restaurar "test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim test_ctrl_c_no_meio_restaura_e_destroi test_erro_no_tick_restaura test_destroy_que_falha_nao_impede_a_restauracao test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois test_reta_insuficiente_recusa_antes_de_criar_o_ego" \
     tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_restaurar.py"
 mutante ncap/run.py "${WORK}/run_limpeza_interrompivel.py" \
     "        signal.signal(s, signal.SIG_IGN)" "        pass"
@@ -357,6 +357,11 @@ s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8); time.sleep(30)' "${porta}" "$(readlink -f "$0")"
 SRV
 chmod +x "${WORK}/CarlaUE4_falso.sh"
+# Conferência do mapa falsa (Etapa 2, D4: o up_ncap confere o mapa depois de subir;
+# aqui não há CARLA de verdade). Os testes do mapa ficam no validacao/etapa-2.sh.
+cat > "${WORK}/mapa_servidor_falso.py" <<'PYEOF'
+print("Town04")
+PYEOF
 porta_livre() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 
 # roda_ncap SCRIPT_ORIGEM NOME_NO_SANDBOX TAG [VAR=valor ...]: roda uma cópia do
@@ -368,6 +373,7 @@ roda_ncap() {
     rm -rf "${sb}"; mkdir -p "${sb}/ncap" "${sb}/carla_falso"
     cp "${LIB_SRC:-ncap/lib_ambiente.sh}" "${sb}/ncap/lib_ambiente.sh"; cp "${src}" "${sb}/ncap/${nome}"
     cp "${WORK}/CarlaUE4_falso.sh" "${sb}/carla_falso/CarlaUE4.sh"
+    cp "${WORK}/mapa_servidor_falso.py" "${sb}/ncap/mapa_servidor.py"
     : > "${sb}/sudo.log"; [[ -f "${sb}/proc_table.txt" ]] || : > "${sb}/proc_table.txt"
     ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" PROC_TABLE="${PROC_TABLE:-${sb}/proc_table.txt}" \
         CARLA_FOLDER_NAME=carla_falso CARLA_PORT="${CARLA_PORT_TESTE}" UP_NCAP_TIMEOUT=5 "$@" \

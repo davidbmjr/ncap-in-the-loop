@@ -60,6 +60,7 @@ def test_execucao_curta_e_servidor_restaurado(carla_cliente, tmp_path, cenario, 
         assert r["tempo_real"] is not None
     if cenario == "andando":
         assert r["ego"]["distancia_m"] > 0.05, "o ego não andou"
+    assert r["colisoes"]["n"] == 0 and r["veredito"] == "ok", r["colisoes"]
     depois, herois = estado(carla_cliente)
     assert depois == antes, "configurações não restauradas: antes %s, depois %s" % (antes, depois)
     assert herois == herois_antes == 0
@@ -86,3 +87,104 @@ def test_interrupcao_no_meio_restaura_o_servidor(carla_cliente, sinal):
     assert rc == 130
     depois, herois = estado(carla_cliente)
     assert depois == antes and herois == 0
+
+
+# --- Etapa 2: a ponte no vcan0 com o CARLA de verdade -----------------------------------------
+
+class Escuta:
+    """Listener no vcan0 numa thread (can.Notifier): 1000 passos dão ~6000 quadros, mais
+    do que o buffer do socket guarda sem alguém lendo."""
+
+    def __init__(self, canal="vcan0"):
+        import can
+        self.bus = can.Bus(interface="socketcan", channel=canal)
+        self.quadros = []
+        self.notifier = can.Notifier(self.bus, [self.quadros.append], timeout=0.1)
+
+    def fechar(self):
+        time.sleep(0.3)               # os últimos quadros chegam
+        self.notifier.stop()
+        self.bus.shutdown()
+
+    def por_id(self, fid):
+        return [q for q in self.quadros if q.arbitration_id == fid]
+
+
+def executar_com_ponte(argv, ao_passo):
+    """O run.executar no mesmo processo, com a ponte num socket próprio do vcan0."""
+    import can
+    from ncap import run
+    envio = can.Bus(interface="socketcan", channel="vcan0")
+    escuta = Escuta()
+    try:
+        c = run.carla.Client(config.HOST, config.PORTA)
+        c.set_timeout(config.TIMEOUT_S)
+        r = run.executar(c, run.argumentos(argv), log=lambda *a: None, bus=envio, ao_passo=ao_passo)
+    finally:
+        escuta.fechar()
+        envio.shutdown()
+    return r, escuta
+
+
+def test_velocidade_no_can_bate_com_get_velocity_e_quadros_por_passo(carla_cliente):
+    """Acelerador constante, modo livre: o VehicleSpeed de cada quadro do 0x110 bate com a
+    projeção de get_velocity() no eixo x do ego, lida pelo teste no mesmo passo (até 1 LSB).
+    No modo livre, os períodos não valem: a conferência é quadros = passos e contador sem salto."""
+    import numpy as np
+    from ncap import periodos, ponte
+    db = ponte.carregar_dbc()
+    passos = config.PASSOS_VELOCIDADE
+    esperado = {}
+
+    def ao_passo(j, ego):
+        v = ego.get_velocity()
+        f = ego.get_transform().get_forward_vector()
+        esperado[j] = float(np.dot([v.x, v.y, v.z], [f.x, f.y, f.z])) * 3.6
+
+    antes, _ = estado(carla_cliente)
+    r, escuta = executar_com_ponte(["--cenario", "andando", "--passos", str(passos),
+                                     "--velocidade-max", "0"], ao_passo)   # ROADMAP: acelerador CONSTANTE
+    assert estado(carla_cliente) == (antes, 0), "servidor não restaurado"
+
+    quadros = escuta.por_id(0x110)
+    assert len(quadros) == passos
+    lsb = db.get_message_by_frame_id(0x110).get_signal_by_name("VehicleSpeed").scale
+    erros = []
+    for j, q in enumerate(quadros):
+        d = db.decode_message(0x110, q.data)
+        assert d["VehicleSpeed_Counter"] == j % 15
+        if j >= config.AQUECIMENTO_PASSOS:
+            erros.append(abs(d["VehicleSpeed"] - esperado[j]))
+    assert max(erros) <= config.TOL_VELOCIDADE_LSB * lsb + 1e-9, "erro máximo %.4f km/h" % max(erros)
+    assert max(esperado.values()) > config.VELOCIDADE_MIN_TESTE_KMH, "o ego não passou de %.0f km/h" % (
+        config.VELOCIDADE_MIN_TESTE_KMH)
+
+    esp = periodos.esperados(db, passos, config.PASSO_S)
+    for m in db.messages:
+        qs = escuta.por_id(m.frame_id)
+        assert len(qs) == esp[m.frame_id], m.name
+        cont = [m.decode(q.data)[m.name + "_Counter"] for q in qs]
+        assert periodos.saltos_de_contador(cont, 15) == 0, m.name
+    assert r["ponte"]["erros_envio"] == 0 and r["ponte"]["saturacoes"] == {}
+
+
+def test_virando_a_esquerda_sinais_iso(carla_cliente):
+    """Esterço para a esquerda (steer < 0 no CARLA): YawRate > 0, RoadWheelAngle > 0 e a
+    roda da direita (de fora) mais rápida que a da esquerda."""
+    import carla
+    from ncap import ponte
+    db = ponte.carregar_dbc()
+
+    def ao_passo(j, ego):
+        if j == 0:   # o motorista: acelera e vira à esquerda (o run.py só acelera)
+            # esterço suave: com -0,3 o ego sai da pista e bate em ~4 s
+            ego.apply_control(carla.VehicleControl(throttle=0.5, steer=-0.05, brake=0.0))
+
+    r, escuta = executar_com_ponte(["--cenario", "andando", "--passos", "400", "--velocidade-max", "0"], ao_passo)
+    ultimos = lambda fid: [db.decode_message(fid, q.data) for q in escuta.por_id(fid)[-50:]]   # noqa: E731
+    assert all(d["VehicleSpeed"] > 10.0 for d in ultimos(0x110)), "o ego parou (bateu?)"
+    assert all(d["YawRate"] > 1.0 for d in ultimos(0x120))
+    assert all(d["RoadWheelAngle"] == pytest.approx(0.05 * r["ponte"]["max_steer_graus"], abs=0.01)
+               for d in ultimos(0x130))
+    assert all(d["WS_FR"] > d["WS_FL"] for d in ultimos(0x111))
+    assert r["ponte"]["bitola_m"] == pytest.approx(1.6, abs=0.3)

@@ -38,11 +38,28 @@ class Vetor:
 
 
 class Waypoint:
-    def __init__(self, yaw):
+    def __init__(self, yaw, curva=0.0):
         self.transform = SimpleNamespace(rotation=SimpleNamespace(yaw=yaw))
+        self.curva = curva          # graus de guinada por metro (0 = reta infinita)
 
     def next(self, d):
-        return [Waypoint(self.transform.rotation.yaw)]
+        return [Waypoint(self.transform.rotation.yaw + self.curva * d, self.curva)]
+
+
+class Sensor:
+    """sensor.other.collision falso: o Mundo chama o callback no tick da colisão."""
+    def __init__(self, mundo, bp, pai):
+        self.mundo, self.bp, self.pai = mundo, bp, pai
+        self.callback, self.is_listening, self.destruido, self.parado = None, False, False, False
+
+    def listen(self, cb):
+        self.callback, self.is_listening = cb, True
+
+    def stop(self):
+        self.parado, self.is_listening = True, False
+
+    def destroy(self):
+        self.destruido = True
 
 
 class Ator:
@@ -59,7 +76,31 @@ class Ator:
         return Vetor(x=float(self.mundo.ticks))
 
     def get_velocity(self):
-        return Vetor(x=3.0, y=4.0)
+        # cresce com os ticks: o teste da ordem do laço vê de qual tick veio o estado enviado
+        return Vetor(x=float(self.mundo.ticks), y=0.0)
+
+    # o que a ponte (Etapa 2) lê
+    def get_transform(self):
+        return SimpleNamespace(get_forward_vector=lambda: Vetor(1.0, 0.0, 0.0),
+                               get_right_vector=lambda: Vetor(0.0, 1.0, 0.0))
+
+    def get_angular_velocity(self):
+        return Vetor()
+
+    def get_acceleration(self):
+        return Vetor()
+
+    def get_control(self):
+        return SimpleNamespace(throttle=0.0, steer=0.0, brake=0.0, hand_brake=False, reverse=False,
+                               manual_gear_shift=False, gear=1)
+
+    def get_light_state(self):
+        return 0
+
+    def get_physics_control(self):
+        roda = SimpleNamespace(position=Vetor(0.0, -80.0, 0.0), max_steer_angle=70.0)
+        roda2 = SimpleNamespace(position=Vetor(0.0, 80.0, 0.0), max_steer_angle=70.0)
+        return SimpleNamespace(wheels=[roda, roda2, roda, roda2])
 
     def destroy(self):
         if self.mundo.falha_no_destroy:
@@ -68,7 +109,11 @@ class Ator:
 
 
 class Mundo:
-    def __init__(self, settings=None, mapa="Carla/Maps/Town04", falha_no_tick=None, falha_no_destroy=False):
+    def __init__(self, settings=None, mapa="Carla/Maps/Town04", falha_no_tick=None, falha_no_destroy=False,
+                 curva=0.0, colisao_no_tick=None):
+        self.curva = curva
+        self.colisao_no_tick = colisao_no_tick
+        self.sensores = []
         self.settings = settings or Settings()
         self.aplicadas = []
         self.ticks = 0
@@ -88,11 +133,16 @@ class Mundo:
         self.ticks += 1
         if self.falha_no_tick and self.ticks == self.falha_no_tick[0]:
             raise self.falha_no_tick[1]
+        if self.colisao_no_tick and self.ticks == self.colisao_no_tick:
+            for s in self.sensores:
+                if s.callback:
+                    s.callback(SimpleNamespace(frame=self.ticks, other_actor=SimpleNamespace(type_id="static.guardrail")))
+        return self.ticks
 
     def get_map(self):
         pontos = [SimpleNamespace(location="p0"), SimpleNamespace(location="p1")]
         return SimpleNamespace(name=self.nome_mapa, get_spawn_points=lambda: pontos,
-                               get_waypoint=lambda loc: Waypoint(0.0))
+                               get_waypoint=lambda loc: Waypoint(0.0, self.curva))
 
     def get_blueprint_library(self):
         def find(nome):
@@ -100,6 +150,11 @@ class Mundo:
             bp.set_attribute = lambda k, v: bp.atributos.__setitem__(k, v)
             return bp
         return SimpleNamespace(find=find)
+
+    def spawn_actor(self, bp, transform, attach_to=None):
+        s = Sensor(self, bp, attach_to)
+        self.sensores.append(s)
+        return s
 
     def try_spawn_actor(self, bp, ponto):
         a = Ator(self, bp, ponto)
@@ -183,8 +238,85 @@ def test_parado_nao_acelera_e_andando_acelera_em_linha_reta():
     executar(m)
     assert m.atores[0].controles == []
     m = Mundo()
-    executar(m, "--cenario", "andando")
+    executar(m, "--cenario", "andando", "--velocidade-max", "0")   # sem limite: acelerador constante
     assert len(m.atores[0].controles) == 1
+
+
+# --- Etapa 2 (revisão): limite de velocidade, reta suficiente e colisão --------------------
+
+def test_andando_limita_a_velocidade(monkeypatch):
+    """O falso acelera 3,6 km/h por tick: o acelerador começa no máximo (0,5) e vai a 0
+    depois de 30 km/h; sem esterço e sem freio. Só manda controle quando ele muda."""
+    monkeypatch.setattr(run.carla, "VehicleControl", lambda **kw: SimpleNamespace(**kw))
+    m = Mundo()
+    r = executar(m, "--cenario", "andando")
+    c = m.atores[0].controles
+    assert c[0].throttle == 0.5 and c[-1].throttle == 0.0
+    assert all(x.steer == 0.0 and x.brake == 0.0 for x in c)
+    assert all(a.throttle != b.throttle for a, b in zip(c, c[1:]))
+    assert r["ego"]["velocidade_max_kmh"] == run.config.VELOCIDADE_ANDANDO_KMH
+
+
+def test_sem_limite_o_relatorio_diz_none():
+    r = executar(Mundo(), "--cenario", "andando", "--velocidade-max", "0")
+    assert r["ego"]["velocidade_max_kmh"] is None
+
+
+def test_reta_exigida_cobre_a_execucao():
+    op = run.argumentos(["--cenario", "andando", "--passos", "5000"])
+    assert run.reta_exigida_m(op) == pytest.approx(30.0 / 3.6 * 50.0 + run.config.RETA_MARGEM_M)
+    assert run.reta_exigida_m(run.argumentos(["--cenario", "andando", "--passos", "30"])) == \
+        run.config.RETA_DISTANCIA_M
+    assert run.reta_exigida_m(run.argumentos(["--passos", "5000"])) == run.config.RETA_DISTANCIA_M
+
+
+def test_reta_insuficiente_recusa_antes_de_criar_o_ego():
+    """Curva de 0,004°/m: 200 m (0,8°) servem; os ~447 m de 5000 passos a 30 km/h (1,8°) não."""
+    m = Mundo(curva=0.004)
+    with pytest.raises(run.RetaInsuficiente, match="reta"):
+        executar(m, "--cenario", "andando", "--passos", "5000")
+    assert m.atores == [] and m.ticks == 0
+    assert m.aplicadas[-1] == ORIGINAL.tupla()
+    executar(Mundo(curva=0.004), "--cenario", "andando", "--passos", "30")      # 200 m bastam
+
+
+def test_reta_insuficiente_vale_tambem_com_spawn_explicito():
+    with pytest.raises(run.RetaInsuficiente):
+        executar(Mundo(curva=0.004), "--cenario", "andando", "--passos", "5000", "--spawn", "1")
+
+
+def test_main_reta_insuficiente_sai_com_5(capsys):
+    rc = run.main(["--cenario", "andando", "--passos", "5000"],
+                  fabrica_cliente=lambda h, p: Cliente(Mundo(curva=0.004)), fabrica_bus=FakeBus)
+    assert rc == 5
+    assert "--velocidade-max" in capsys.readouterr().err
+
+
+def test_sensor_de_colisao_preso_ao_ego_e_destruido_no_fim():
+    m = Mundo()
+    r = executar(m)
+    s, = m.sensores
+    assert s.bp.nome == "sensor.other.collision" and s.pai is m.atores[0]
+    assert s.parado and s.destruido and m.atores[0].destruido
+    assert r["colisoes"] == {"n": 0, "primeira": None, "outros": []} and r["veredito"] == "ok"
+
+
+@pytest.mark.parametrize("cenario", ["parado", "andando"])
+def test_colisao_reprova_a_execucao(cenario):
+    m = Mundo(colisao_no_tick=12)
+    r = executar(m, "--cenario", cenario)
+    assert r["colisoes"]["n"] == 1 and r["colisoes"]["outros"] == ["static.guardrail"]
+    assert r["colisoes"]["primeira"]["passo"] == 10      # tick 12 = ego (1) + passo 1 no tick 2
+    assert r["veredito"].startswith("REPROVADA")
+    assert "COLISÃO" in run.descrever(r)
+
+
+def test_main_colisao_sai_com_6_e_grava_o_json(tmp_path):
+    saida = tmp_path / "r.json"
+    rc = run.main(["--passos", "30", "--json", str(saida)],
+                  fabrica_cliente=lambda h, p: Cliente(Mundo(colisao_no_tick=5)), fabrica_bus=FakeBus)
+    assert rc == 6
+    assert json.loads(saida.read_text(encoding="utf-8"))["colisoes"]["n"] == 1
 
 
 def test_carrega_o_town04_so_se_for_outro_mapa(monkeypatch):
@@ -311,9 +443,14 @@ def test_sigterm_repetido_nao_interrompe_a_limpeza():
 # --- main: códigos de saída e --bus ----------------------------------------------------------
 
 class FakeBus:
-    def __init__(self, interface, channel):
+    def __init__(self, interface=None, channel=None, mundo=None):
         self.channel = channel
         self.fechado = False
+        self.mundo = mundo
+        self.enviados = []           # (ticks do mundo no envio, quadro)
+
+    def send(self, msg):
+        self.enviados.append((self.mundo.ticks if self.mundo else None, msg))
 
     def shutdown(self):
         self.fechado = True
@@ -374,3 +511,96 @@ def test_help_lista_as_opcoes_do_bus(capsys):
 def test_passos_menor_que_o_aquecimento_e_recusado():
     with pytest.raises(SystemExit):
         run.argumentos(["--passos", "5", "--aquecimento", "20"])
+
+
+# --- Etapa 2: a ponte no laço --------------------------------------------------------------
+
+def test_ponte_envia_antes_do_tick_o_estado_do_tick_anterior():
+    """Ordem do laço (D2): envia -> tick -> lê. O quadro do passo i sai antes do tick i e
+    traz o estado lido depois do tick anterior (no 1º, o estado depois do tick do ego)."""
+    from ncap.ponte import carregar_dbc
+    db = carregar_dbc()
+    m = Mundo()
+    bus = FakeBus(mundo=m)
+    r = executar(m, bus=bus)
+    vel = [(t, q) for t, q in bus.enviados if q.arbitration_id == 0x110]
+    assert len(vel) == 30
+    assert [t for t, _ in vel] == list(range(1, 31)), "o envio tem que vir antes do tick do passo"
+    # o fake devolve v_x = ticks (m/s): o quadro enviado com t ticks traz v = t m/s
+    for t, q in vel:
+        assert db.decode_message(0x110, q.data)["VehicleSpeed"] == pytest.approx(t * 3.6, abs=0.005)
+    assert r["ponte"]["quadros"]["0x110"] == 30 and r["ponte"]["quadros"]["0x150"] == 3
+    assert r["ponte"]["transmissoes"] == 30 and r["ponte"]["erros_envio"] == 0
+    assert r["laco"]["n"] == 25 and len(r["amostras_laco_ms"]) == 30
+
+
+def test_contador_do_0x110_sobe_1_por_passo():
+    from ncap.ponte import carregar_dbc
+    db = carregar_dbc()
+    m = Mundo()
+    bus = FakeBus(mundo=m)
+    executar(m, bus=bus)
+    cont = [db.decode_message(0x110, q.data)["VehicleSpeed_Counter"]
+            for _, q in bus.enviados if q.arbitration_id == 0x110]
+    assert cont == [k % 15 for k in range(30)]
+
+
+def test_sem_ponte_nao_envia_nada():
+    m = Mundo()
+    bus = FakeBus(mundo=m)
+    r = executar(m, "--sem-ponte", bus=bus)
+    assert bus.enviados == [] and r["ponte"] is None
+    assert r["laco"]["n"] == 25
+
+
+def test_ao_passo_recebe_o_indice_da_transmissao():
+    vistos = []
+    m = Mundo()
+    executar(m, bus=FakeBus(mundo=m), ao_passo=lambda j, ego: vistos.append((j, m.ticks)))
+    assert vistos == [(j, 1 + j) for j in range(31)]
+
+
+def test_laco_acima_do_passo_conta_o_trabalho_da_ponte():
+    """Tick de 6 ms + envio de 5 ms = laço de 11 ms: o tick sozinho não passa do passo."""
+    t = {"agora": 0.0}
+    m = Mundo()
+    tick_original = m.tick
+
+    def tick():
+        tick_original()
+        t["agora"] += 0.006
+
+    m.tick = tick
+
+    class BusLento(FakeBus):
+        def send(self, msg):
+            if msg.arbitration_id == 0x110 and self.mundo.ticks == 10:
+                t["agora"] += 0.005
+            super().send(msg)
+
+    r = executar(m, bus=BusLento(mundo=m), relogio=lambda: t["agora"])
+    assert r["acima_do_passo"] == 0
+    assert r["laco_acima_do_passo"] == 1
+    assert r["laco"]["max_ms"] == pytest.approx(11.0)
+    assert "laço: p99" in run.descrever(r)
+
+
+def test_load_world_avisa_para_reiniciar(monkeypatch):
+    monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
+    linhas = []
+    run.executar(Cliente(Mundo(mapa="Carla/Maps/Town01")), opcoes(), log=linhas.append)
+    assert any(l.startswith("AVISO: troca de mapa (load_world)") and "down_ncap" in l for l in linhas)
+
+
+def test_main_publica_no_vcan0_por_padrao():
+    abertos = []
+    mundo = Mundo()
+
+    def fabrica(interface, channel):
+        b = FakeBus(interface, channel, mundo=mundo)
+        abertos.append(b)
+        return b
+
+    assert run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(mundo), fabrica_bus=fabrica) == 0
+    por_canal = {b.channel: len(b.enviados) for b in abertos}
+    assert por_canal["vcan0"] == 30 * 6 + 3 and por_canal["vcan2"] == 0

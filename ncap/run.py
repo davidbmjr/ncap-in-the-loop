@@ -28,6 +28,7 @@ import time
 import carla
 
 from ncap import barramento, config, estatisticas, maquina, reta
+from ncap import servidor as servidor_local
 from ncap.tempo_real import RelogioTempoReal
 
 OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
@@ -154,8 +155,9 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         "tempo_real": None,
         "ego": {"blueprint": op.blueprint, "spawn_indice": indice,
                 "velocidade_final_m_s": velocidade, "distancia_m": distancia},
-        "servidor": {"versao": _seguro(client.get_server_version),
-                     "cliente": _seguro(client.get_client_version)},
+        "servidor": dict(servidor_local.estado(op.host, op.porta),
+                         versao=_seguro(client.get_server_version),
+                         cliente=_seguro(client.get_client_version)),
         "bus": op.bus,
         "maquina": maquina.estado(),
         "amostras_ms": [round(t * 1000.0, 4) for t in tempos],

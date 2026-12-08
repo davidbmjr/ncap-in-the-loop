@@ -185,6 +185,34 @@ negativo_pytest "aviso quando a máquina muda no meio (mutante: sem aviso)" \
     medir_sem_aviso test_resumo_avisa_quando_a_maquina_muda_no_meio \
     tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_sem_aviso.py"
 
+echo; echo "== 3c. servidor no relatório: linha do pgrep, avisos fora de -RenderOffScreen/Low"
+esperar "servidor.py (par sh + binário sem aviso; janela; Epic; 2 servidores; nenhum)" pytest_com tests/test_ncap_servidor.py servidor
+mutante ncap/servidor.py "${WORK}/servidor_sem_qualidade.py" \
+    '    if (qualidade or "").lower() != "low":' '    if False:'
+negativo_pytest "aviso de qualidade diferente de Low (mutante: sem a conferência)" \
+    servidor_sem_qualidade test_qualidade_epic_ou_padrao \
+    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_qualidade.py"
+mutante ncap/servidor.py "${WORK}/servidor_sem_offscreen.py" \
+    '    if "-RenderOffScreen" not in args:' '    if False:'
+negativo_pytest "aviso de servidor com janela (mutante: sem a conferência)" \
+    servidor_sem_offscreen test_com_janela \
+    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_offscreen.py"
+mutante ncap/servidor.py "${WORK}/servidor_conta_tudo.py" \
+    '    return [l for l in linhas if _tipo(l) == "binario"]' '    return [l for l in linhas if _tipo(l)]'
+negativo_pytest "2 linhas por servidor (mutante: conta o .sh como outro servidor)" \
+    servidor_conta_tudo "test_par_real_sh_e_binario_nao_gera_aviso test_up_ncap_com_porta_explicita test_dois_servidores_contam_so_os_binarios test_outros_processos_com_o_nome_na_linha_nao_contam test_nenhum_servidor test_estado" \
+    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_conta_tudo.py"
+mutante ncap/servidor.py "${WORK}/servidor_por_texto.py" \
+    '    return [l for l in linhas if _tipo(l) == "binario"]' '    return [l for l in linhas if BINARIO in l]'
+negativo_pytest "só o executável conta (mutante: o texto na linha basta)" \
+    servidor_por_texto test_outros_processos_com_o_nome_na_linha_nao_contam \
+    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_por_texto.py"
+mutante ncap/medir_desempenho.py "${WORK}/medir_sem_servidor.py" \
+    '        linhas.append("AVISO (servidor): %s" % aviso)' '        pass'
+negativo_pytest "resumo com os avisos do servidor (mutante: sem os avisos)" \
+    medir_sem_servidor test_resumo_mostra_o_servidor_e_os_avisos \
+    tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_sem_servidor.py"
+
 echo; echo "== 4. --bus vcan|valuecan"
 mutante ncap/barramento.py "${WORK}/barramento_valuecan_aberto.py" \
     '    if bus == "valuecan":' '    if False:'

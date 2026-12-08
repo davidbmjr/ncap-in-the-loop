@@ -24,6 +24,7 @@ import sys
 import carla
 
 from ncap import barramento, config, estatisticas, maquina, run
+from ncap import servidor as servidor_local
 
 NENHUM_PASSO = 5
 COMBINACOES = (("parado", False), ("andando", False), ("parado", True), ("andando", True))
@@ -80,7 +81,10 @@ def texto_resumo(rel):
         "máquina (início): %s" % maquina.descrever(rel["maquina"]["inicio"]),
         "máquina (fim):    %s" % maquina.descrever(rel["maquina"]["fim"]),
         "cpu: %s | kernel %s" % (rel["maquina"]["inicio"].get("cpu"), rel["maquina"]["inicio"].get("kernel")),
+        "servidor: %s" % (rel["servidor_processo"]["linha"] or "?"),
     ]
+    for aviso in rel["servidor_processo"]["avisos"]:
+        linhas.append("AVISO (servidor): %s" % aviso)
     if rel["maquina"]["mudancas"]:
         linhas.append("AVISO: o estado da máquina mudou durante a medição: %s" % "; ".join(
             "%s %s -> %s" % m for m in rel["maquina"]["mudancas"]))
@@ -142,6 +146,10 @@ def main(argv=None):
         client = carla.Client(op.host, op.porta)
         client.set_timeout(config.TIMEOUT_S)
         inicio = maquina.estado()
+        processo = servidor_local.estado(op.host, op.porta)
+        print("servidor: %s" % (processo["linha"] or "?"))
+        for aviso in processo["avisos"]:
+            print("AVISO (servidor): %s" % aviso)
         print("máquina: %s" % maquina.descrever(inicio))
         medicoes = [medir(client, op.passo, op.passos, op.saida, print)]
         escolhido = medicoes[0]["decisao"]["passo_escolhido_s"]
@@ -169,6 +177,7 @@ def main(argv=None):
         "passos": op.passos,
         "aquecimento": primeiro["aquecimento"],
         "servidor": primeiro["servidor"]["versao"],
+        "servidor_processo": processo,
         "regra_passo": [list(x) for x in config.REGRA_PASSO],
         "maquina": {"inicio": inicio, "fim": fim, "mudancas": maquina.mudancas(inicio, fim)},
         "medicoes": [{"passo_s": m["passo_s"], "decisao": m["decisao"],

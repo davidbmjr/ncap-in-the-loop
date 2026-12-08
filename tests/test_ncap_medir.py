@@ -57,9 +57,14 @@ def estado(fonte="tomada", governor="performance"):
             "kernel": "7.0.0", "cpu": "AMD Ryzen 7 7735HS"}
 
 
-def relatorio(inicio, fim, medicoes):
+LINHA_LOW = ("65052 /proj/carla-0-9-15/CarlaUE4/Binaries/Linux/CarlaUE4-Linux-Shipping CarlaUE4 "
+             "-RenderOffScreen -quality-level=Low -nosound")
+
+
+def relatorio(inicio, fim, medicoes, servidor=None):
     return {"data": "2026-12-08T02:00:00-03:00", "mapa": "Town04", "passos": 1000, "aquecimento": 20,
             "servidor": "0.9.15", "regra_passo": [[0.007, 0.010], [0.014, 0.020]],
+            "servidor_processo": servidor or {"linha": LINHA_LOW, "processos": [LINHA_LOW], "avisos": []},
             "maquina": {"inicio": inicio, "fim": fim,
                         "mudancas": medir.maquina.mudancas(inicio, fim)},
             "medicoes": medicoes, "decisao": medir.decisao_final(medicoes)}
@@ -79,6 +84,16 @@ def test_resumo_tem_tabela_maquina_e_decisao():
 def test_resumo_avisa_quando_a_maquina_muda_no_meio():
     texto = medir.texto_resumo(relatorio(estado(), estado(fonte="bateria"), [medicao([2.0, 3.0, 2.5, 4.0])]))
     assert "AVISO: o estado da máquina mudou durante a medição: fonte tomada -> bateria" in texto
+
+
+def test_resumo_mostra_o_servidor_e_os_avisos():
+    m = [medicao([2.0, 3.0, 2.5, 4.0])]
+    texto = medir.texto_resumo(relatorio(estado(), estado(), m))
+    assert "servidor: " + LINHA_LOW in texto and "AVISO (servidor)" not in texto
+    epic = {"linha": "1 CarlaUE4-Linux-Shipping CarlaUE4", "processos": [],
+            "avisos": ["servidor sem -RenderOffScreen (com janela)"]}
+    texto = medir.texto_resumo(relatorio(estado(), estado(), m, servidor=epic))
+    assert "AVISO (servidor): servidor sem -RenderOffScreen (com janela)" in texto
 
 
 def test_resumo_sem_passo_pede_decisao():

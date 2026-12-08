@@ -199,7 +199,8 @@ negativo_pytest "'> passo' do laço inteiro (mutante: só o tick)" run_laco_tick
     test_laco_acima_do_passo_conta_o_trabalho_da_ponte \
     tests/test_ncap_run.py RUN_PATH="${WORK}/run_laco_e_tick.py"
 mutante ncap/run.py "${WORK}/run_sem_ponte_padrao.py" \
-    '        r = executar(client, op, bus=barramentos.get("veiculo"))' '        r = executar(client, op)'
+    '        r = executar(client, op, bus=barramentos.get("veiculo"), bus_radar=barramentos.get("radar"))' \
+    '        r = executar(client, op, bus_radar=barramentos.get("radar"))'
 negativo_pytest "ponte ligada por padrão no vcan0 (mutante: main sem o barramento)" run_sem_ponte \
     test_main_publica_no_vcan0_por_padrao tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_ponte_padrao.py"
 # revisão da Etapa 2: colisão reprova, reta suficiente, limite de velocidade no "andando"

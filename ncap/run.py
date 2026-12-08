@@ -1,7 +1,7 @@
-"""Mede o laço de cada passo em modo síncrono e publica o estado do ego no CAN (Etapas 1 e 2).
+"""Mede o laço de cada passo em modo síncrono e publica o estado do ego no CAN (Etapas 1, 2 e 4).
 
 Uso:  python -m ncap.run [--cenario parado|andando] [--passos N] [--realtime]
-                         [--bus vcan|valuecan] [--passo S] [--sem-ponte] [--json ARQ]
+                         [--bus vcan|valuecan] [--passo S] [--sem-ponte] [--sem-radar] [--json ARQ]
 
 O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   1. guarda as configurações do mundo e recusa um servidor que já esteja em
@@ -18,8 +18,10 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   5. roda N passos e mede cada tick e o laço inteiro; com --realtime, espera o
      prazo de cada passo no relógio e conta os atrasos (overruns);
      a ponte (ncap/ponte.py, Etapa 2; desligada com --sem-ponte) publica o estado
-     no barramento do veículo. Ordem de cada passo (plano da Etapa 2, D2):
-       [prazo] -> envia os quadros pendentes -> tick -> lê o estado e codifica
+     no barramento do veículo, e o radar ARS408 emulado (ncap/radar.py, Etapa 4;
+     desligado com --sem-radar) publica a lista de objetos no barramento do radar.
+     Ordem de cada passo (plano da Etapa 2, D2):
+       [prazo] -> envia os pendentes (ponte, radar) -> tick -> lê o estado e codifica
      (a espera pelo 0x0A0 da ECU entra entre o envio e o tick, na Etapa 6);
   6. no finally (também no Ctrl+C e no SIGTERM): destrói o ego e restaura as
      configurações originais, com os sinais ignorados durante a limpeza.
@@ -27,7 +29,8 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
 Códigos de saída: 0 ok; 1 erro; 2 --bus não implementado; 3 servidor já
 síncrono; 4 barramento CAN indisponível; 5 reta insuficiente para o "andando";
 6 colisão (execução reprovada; o JSON é gravado); 7 CCRs reprovado; 8 CCRs
-inválido (no CCRs, 0 = aprovado); 9 mapa errado;
+inválido (no CCRs, 0 = aprovado); 9 mapa errado; 10 radar.dbc ausente (o radar
+ligado precisa do ncap/dbc/radar.dbc, que fica fora do git; --sem-radar desliga);
 130 interrompido (depois da limpeza).
 """
 import argparse
@@ -43,11 +46,13 @@ import carla
 from ncap import barramento, ccrs, config, estatisticas, estabilizacao, maquina, piloto, reta
 from ncap import ponte as ponte_mod
 from ncap.ponte import Ponte
+from ncap import radar as radar_mod
 from ncap import servidor as servidor_local
 from ncap.tempo_real import RelogioTempoReal
 
 OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
 RETA_INSUFICIENTE, COLISAO, MAPA_ERRADO = 5, 6, 9
+RADAR_DBC_AUSENTE = 10
 CCRS_REPROVADO, CCRS_INVALIDO = 7, 8          # CCRs: 0 aprovado, 7 reprovado, 8 inválido
 CODIGO_VEREDITO = {"aprovado": OK, "reprovado": CCRS_REPROVADO, "inválido": CCRS_INVALIDO}
 
@@ -154,11 +159,13 @@ def limpar(world, original, atores, configurou, log, client=None):
             signal.signal(s, h)
 
 
-def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print, bus=None, ao_passo=None):
+def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print, bus=None, ao_passo=None,
+             bus_radar=None):
     """Uma medição. Devolve o dicionário do relatório.
 
     bus: barramento do veículo; com ele (e sem --sem-ponte), a ponte publica o estado.
-    ao_passo(j, ego): chamado logo depois de a ponte ler o estado da transmissão j
+    bus_radar: barramento do radar; com ele (e sem --sem-radar), o radar publica os objetos.
+    ao_passo(j, ego): chamado logo depois de a ponte e o radar lerem o estado da transmissão j
     (j = 0 antes do 1º passo); fora do tempo medido. Para os testes.
     """
     world = client.get_world()
@@ -221,6 +228,10 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         if bus is not None and not op.sem_ponte:
             ponte = Ponte(bus, op.passo, relogio=relogio)
             ponte.preparar(ego)
+        radar = None
+        if bus_radar is not None and not op.sem_radar:
+            radar = radar_mod.Radar(bus_radar, op.passo, relogio=relogio)
+            radar.preparar(world, ego)
         limite = limite_kmh(op)
         pi, controle = None, None
         if op.cenario == "andando":
@@ -235,13 +246,16 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         inicio = ego.get_location()
         if ponte:
             ponte.atualizar(ego)       # quadros da 1ª transmissão: o estado de agora
-            if ao_passo:
-                ao_passo(0, ego)
+        if radar:
+            radar.atualizar()          # idem: 0x201, 0x700 e a 1ª lista de objetos
+        if (ponte or radar) and ao_passo:
+            ao_passo(0, ego)
 
         n_passos = cenario.teto if cenario else op.passos
         log("medindo %s%d passos de %.0f ms (%s, %s, %s)..." % (
             "até o fim do teste, no máximo " if cenario else "", n_passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre",
-            "ponte no %s" % getattr(bus, "channel_info", "barramento do veículo") if ponte else "sem ponte"))
+            "ponte no %s" % getattr(bus, "channel_info", "barramento do veículo") if ponte else "sem ponte")
+            + (", radar no %s" % getattr(bus_radar, "channel_info", "barramento do radar") if radar else ", sem radar"))
         tempos, lacos, atrasos = [], [], []
         rt = RelogioTempoReal(op.passo, relogio=relogio, dormir=dormir) if op.realtime else None
         if rt:
@@ -251,6 +265,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             inicio_laco = relogio()
             if ponte:
                 ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
+            if radar:
+                radar.enviar()
             t0 = relogio()
             frame = world.tick()
             tempos.append(relogio() - t0)
@@ -258,6 +274,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
                 frame0 = frame
             if ponte:
                 ponte.atualizar(ego)
+            if radar:
+                radar.atualizar()      # só lê os atores nos passos em que publica
             if pi is not None:         # piloto PI (ncap/piloto.py)
                 controle = _pilotar(ego, pi, controle)
             terminou = False
@@ -275,7 +293,7 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         v = ego.get_velocity()
         fim = ego.get_location()
         r = relatorio(client, world, op, tempos, atrasos, rt, indice,
-                      math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio), lacos, ponte)
+                      math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio), lacos, ponte, radar)
         r["mapa_carregado"] = carregou
         r["estabilizacao_mapa"] = estab
         r["ego"]["velocidade_max_kmh"] = limite
@@ -318,7 +336,8 @@ def resumo_colisoes(eventos, frame0):
             "outros": sorted({o for _, _, o in eventos})}
 
 
-def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distancia, lacos=None, ponte=None):
+def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distancia, lacos=None, ponte=None,
+              radar=None):
     aq = op.aquecimento
     lacos = lacos if lacos else tempos
     r = {
@@ -341,6 +360,7 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         # o que a ponte soma ao tick em cada passo (envio + leitura + codificação)
         "laco_menos_tick": estatisticas.resumo([l - t for l, t in zip(lacos[aq:], tempos[aq:])]),
         "ponte": ponte.resumo(aq) if ponte else None,
+        "radar": radar.resumo(aq) if radar else None,
         "tempo_real": None,
         "ego": {"blueprint": op.blueprint, "spawn_indice": indice,
                 "velocidade_final_m_s": velocidade, "distancia_m": distancia},
@@ -382,6 +402,11 @@ def descrever(r):
         p = r["ponte"]
         linha += " | ponte: %d transmissões, %d erros de envio, saturações %s" % (
             p["transmissoes"], p["erros_envio"], p["saturacoes"] or "nenhuma")
+    if r.get("radar"):
+        rd = r["radar"]
+        leitura = rd["leitura"]["p99_ms"] if rd.get("leitura") else 0.0
+        linha += " | radar: %d ciclos, até %d objetos, leitura p99 %.3f ms, %d erros de envio" % (
+            rd["ciclos_objetos"], rd["objetos_max"], leitura, rd["erros_envio"])
     c = r.get("colisoes")
     if r.get("ccrs"):
         linha += " | " + descrever_ccrs(r["ccrs"])
@@ -435,6 +460,8 @@ def argumentos(argv=None):
     p.add_argument("--passo", type=float, default=config.PASSO_S, help="passo fixo em s")
     p.add_argument("--sem-ponte", action="store_true",
                    help="não publica o estado do ego no CAN (mede só o tick, como na Etapa 1)")
+    p.add_argument("--sem-radar", action="store_true",
+                   help="não emula o radar ARS408 no barramento do radar (Etapa 4)")
     p.add_argument("--renderizacao", choices=("desligar", "manter"), default="desligar",
                    help="desligar: no_rendering_mode=True durante a execução (padrão); "
                         "manter: não mexe no no_rendering_mode do servidor")
@@ -480,9 +507,13 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
               "(ncap/up_ncap.sh)" % (op.bus, erro), file=sys.stderr)
         return BUS_INDISPONIVEL
     try:
+        if not op.sem_radar and not radar_mod.dbc_existe():
+            # antes de tocar no servidor: o radar.dbc fica fora do git
+            print("ERRO: %s" % radar_mod.mensagem_dbc_ausente(), file=sys.stderr)
+            return RADAR_DBC_AUSENTE
         client = (fabrica_cliente or carla.Client)(op.host, op.porta)
         client.set_timeout(config.TIMEOUT_S)
-        r = executar(client, op, bus=barramentos.get("veiculo"))
+        r = executar(client, op, bus=barramentos.get("veiculo"), bus_radar=barramentos.get("radar"))
     except ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return SERVIDOR_SINCRONO

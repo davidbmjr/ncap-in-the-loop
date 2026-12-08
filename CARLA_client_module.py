@@ -29,13 +29,15 @@ try:
 except IndexError:
     pass
 
-import tkinter as tk
-
 import carla
 import pygame
 
 from can_network.network import CAN_Network, VCAN_CHANNEL
 from gui import CANTrafficDisplay, HUD, KeyboardControl, World
+from gui.layout import escala_env, monitor_env, tamanho_janela
+
+# Janela do CARLA: fração do monitor escolhido (padrão: 85% do principal)
+CARLA_WIN_SCALE_PADRAO = 0.85
 
 
 def _cleanup_step(name, func):
@@ -60,11 +62,13 @@ def game_loop(args):
     pygame.init()
     pygame.font.init()
 
-    root = tk.Tk()
-    width = root.winfo_screenwidth()
-    height = root.winfo_screenheight()
-    root.destroy()
-    print(f"width: {width}, height: {height}")
+    # Tamanho do monitor (não da área de trabalho total, que soma os monitores)
+    monitores = pygame.display.get_desktop_sizes()
+    monitor = monitor_env("CARLA_WIN_DISPLAY", len(monitores))
+    width, height = tamanho_janela(
+        monitores, escala_env("CARLA_WIN_SCALE", CARLA_WIN_SCALE_PADRAO), monitor
+    )
+    print(f"monitores: {monitores}; janela do CARLA: {width}x{height} no monitor {monitor}")
 
     world = None
     original_settings = None
@@ -108,12 +112,12 @@ def game_loop(args):
             )
 
         display = pygame.display.set_mode(
-            (width / 2, height / 2), pygame.HWSURFACE | pygame.DOUBLEBUF
+            (width, height), pygame.HWSURFACE | pygame.DOUBLEBUF, display=monitor
         )
         display.fill((0, 0, 0))
         pygame.display.flip()
 
-        hud = HUD(width / 2, height / 2)
+        hud = HUD(width, height)
         world = World(sim_world, hud, args, can_bus)
         controller = KeyboardControl(world, args.autopilot)
 

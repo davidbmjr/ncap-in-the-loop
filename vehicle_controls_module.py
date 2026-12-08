@@ -1,13 +1,16 @@
 import signal
 import sys
 import time
-import tkinter as tk
 
 import carla
 
 import can_network
 from can_network import VCAN_CHANNEL
 from can_network.dbc import MESSAGE_SENDERS
+from gui.layout import escala_env, monitor_env, tamanho_janela
+
+# Janela de controles: fração do monitor escolhido (padrão: 35% do principal)
+CONTROLS_WIN_SCALE_PADRAO = 0.35
 
 try:
     import pygame
@@ -218,14 +221,14 @@ def keyboard_parser_loop(dbc_path="data/carla.dbc", vcan_channel=None):
     pygame.init()
     pygame.font.init()
 
-    root = tk.Tk()
-    width = root.winfo_screenwidth()
-    height = root.winfo_screenheight()
-    root.destroy()
-    print(f"width: {width}, height: {height}")
-    WIDTH = int(width * 0.45)
-    HEIGHT = int(height * 0.33)
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    # Tamanho do monitor (não da área de trabalho total, que soma os monitores)
+    monitores = pygame.display.get_desktop_sizes()
+    monitor = monitor_env("CONTROLS_WIN_DISPLAY", len(monitores))
+    WIDTH, HEIGHT = tamanho_janela(
+        monitores, escala_env("CONTROLS_WIN_SCALE", CONTROLS_WIN_SCALE_PADRAO), monitor
+    )
+    print(f"monitores: {monitores}; janela de controles: {WIDTH}x{HEIGHT} no monitor {monitor}")
+    screen = pygame.display.set_mode((WIDTH, HEIGHT), display=monitor)
 
     # Interface related
     # Colors
@@ -308,6 +311,11 @@ def keyboard_parser_loop(dbc_path="data/carla.dbc", vcan_channel=None):
     key_w_px = int(key_width_frac * WIDTH)
     font_size = max(10, int(min(key_h_px, key_w_px) * 0.55))
     font = pygame.font.SysFont("Arial Unicode MS", font_size)
+    small_font = pygame.font.SysFont("Arial Unicode MS", max(8, int(font_size * 0.7)))
+
+    def _label_font(label, key_w):
+        """Fonte normal, ou menor se o rótulo não couber na tecla (ex.: SHIFT)."""
+        return font if font.size(label)[0] <= key_w - 6 else small_font
     big_font_size = max(10, int(HEIGHT * top_bar_frac * 0.45))
     big_font = pygame.font.SysFont(None, big_font_size)
 
@@ -354,7 +362,7 @@ def keyboard_parser_loop(dbc_path="data/carla.dbc", vcan_channel=None):
         h = int(h_frac * HEIGHT)
         color = GREEN if pressed_state[key_code] else GRAY
         pygame.draw.rect(screen, color, (x, y, w, h), border_radius=8)
-        label_surf = font.render(label, True, BLACK)
+        label_surf = _label_font(label, w).render(label, True, BLACK)
         label_rect = label_surf.get_rect(center=(x + w / 2, y + h / 2))
         screen.blit(label_surf, label_rect)
 
@@ -387,7 +395,7 @@ def keyboard_parser_loop(dbc_path="data/carla.dbc", vcan_channel=None):
                 pressed_state[key_code] = pygame.key.get_pressed()[key_code]
                 color = GREEN if pressed_state[key_code] else GRAY
                 pygame.draw.rect(screen, color, (x, y, w, h), border_radius=8)
-                label_surf = font.render(label, True, BLACK)
+                label_surf = _label_font(label, w).render(label, True, BLACK)
                 label_rect = label_surf.get_rect(center=(x + w / 2, y + h / 2))
                 screen.blit(label_surf, label_rect)
 

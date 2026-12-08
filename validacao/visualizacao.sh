@@ -1,0 +1,113 @@
+#!/bin/bash
+# =============================================================================
+# validacao/visualizacao.sh — verificações do branch feat/visualizacao (sem sudo,
+# sem CARLA, sem tela).
+#
+# Cada verificação positiva tem a negativa, que TEM que falhar:
+#   - cópias com mutação dos cálculos puros (gui/layout.py etc.);
+#   - a versão do arquivo logo antes do commit da mudança (achada pela mensagem).
+#
+# Uso:   conda activate n4s_env && bash validacao/visualizacao.sh
+# Saída: validacao/evidencias/visualizacao/  (código de saída != 0 se algo falhar)
+# =============================================================================
+set -u
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+EVID="${REPO}/validacao/evidencias/visualizacao"
+mkdir -p "${EVID}"
+cd "${REPO}" || exit 2
+
+WORK="$(mktemp -d)"
+work_seguro() { [[ -n "${WORK:-}" && -d "${WORK}" && "${WORK}" == /tmp/tmp.* ]]; }
+limpar_tudo() {
+    if work_seguro; then rm -rf "${WORK}"
+    else echo "[aviso] WORK='${WORK:-}' não parece do mktemp; rm -rf não executado"; fi
+}
+trap limpar_tudo EXIT
+
+FALHAS=0
+exec > >(tee "${EVID}/resumo.txt") 2>&1
+
+ok()    { echo "[OK]    $*"; }
+falha() { echo "[FALHA] $*"; FALHAS=$((FALHAS + 1)); }
+esperar() { local nome=$1; shift; if "$@"; then ok "${nome}"; else falha "${nome}"; fi; }
+negativo() {
+    local nome=$1; shift
+    if "$@"; then falha "negativo: '${nome}' passou no caso errado (a verificação não detecta o erro)"
+    else ok "negativo: '${nome}' falha no caso errado, como esperado"; fi
+}
+
+echo "== Visualização: $(date -Iseconds) | branch $(git rev-parse --abbrev-ref HEAD) @ $(git rev-parse --short HEAD)"
+
+PY="${PYTHON:-${CONDA_PREFIX:-}/bin/python}"
+PY_VER="$("${PY}" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)"
+if [[ "${PY_VER}" != "3.9" && "${PY_VER}" != "3.10" ]]; then
+    echo "[FALHA] Python ${PY_VER:-desconhecido} em ${PY}: o projeto precisa do 3.9 ou 3.10 (carla 0.9.15)."
+    echo "        Ative o n4s_env: conda activate n4s_env  (ou PYTHON=/caminho/python3.9)"
+    exit 2
+fi
+echo "Python: ${PY} ($("${PY}" --version 2>&1))"
+
+# versao_antes "MENSAGEM" ARQUIVO DESTINO: o ARQUIVO como era logo antes do commit
+# com essa mensagem (antes de o commit existir: o HEAD). Imprime o commit usado.
+versao_antes() {
+    local ref; ref="$(git log --format=%H -1 --grep="$1")"
+    ref="${ref:+${ref}^}"; ref="${ref:-HEAD}"
+    git show "${ref}:$2" > "$3" 2>/dev/null || : > "$3"
+    git log --format=%h -1 "${ref}"
+}
+
+# mutante ORIGEM DESTINO "TRECHO" "TROCA": cópia com uma mutação (o TRECHO tem
+# que aparecer exatamente uma vez; senão a mutação é inválida e conta como falha).
+mutante() {
+    "${PY}" - "$1" "$2" "$3" "$4" <<'EOF'
+import sys
+origem, destino, trecho, troca = sys.argv[1:5]
+s = open(origem, encoding="utf-8").read()
+if s.count(trecho) != 1:
+    sys.exit("mutação inválida: trecho aparece %d vez(es)" % s.count(trecho))
+open(destino, "w", encoding="utf-8").write(s.replace(trecho, troca))
+EOF
+}
+
+# pytest_com ARQUIVO_DE_TESTE TAG [VAR=valor ...]
+pytest_com() {
+    local teste=$1 tag=$2; shift 2
+    env "$@" "${PY}" -B -m pytest -p no:cacheprovider "${teste}" -v > "${EVID}/pytest_${tag}.txt" 2>&1
+}
+
+# =============================================================================
+echo; echo "== 0. pytest tests/"
+"${PY}" -B -m pytest -p no:cacheprovider tests/ -v > "${EVID}/pytest.txt" 2>&1
+rc=$?; tail -1 "${EVID}/pytest.txt"
+esperar "pytest tests/ passa" test ${rc} -eq 0
+
+echo; echo "== 1. tamanho das janelas (monitor principal × escala)"
+esperar "tamanho_janela/escala_env/monitor_env" pytest_com tests/test_layout.py layout
+mutante gui/layout.py "${WORK}/layout_area_total.py" \
+    "    largura, altura = tamanhos_monitores[monitor]" \
+    "    largura, altura = sum(w for w, _ in tamanhos_monitores), max(h for _, h in tamanhos_monitores)"
+negativo "janela pelo monitor principal (mutante: área total dos monitores)" \
+    pytest_com tests/test_layout.py layout_area_total LAYOUT_PATH="${WORK}/layout_area_total.py"
+mutante gui/layout.py "${WORK}/layout_sem_faixa.py" \
+    "    if not 0.0 < valor <= 1.0:" "    if False:"
+negativo "escala fora de (0, 1] volta ao padrão (mutante: sem a checagem)" \
+    pytest_com tests/test_layout.py layout_sem_faixa LAYOUT_PATH="${WORK}/layout_sem_faixa.py"
+
+chk_janelas_usam_layout() { # CLIENTE CONTROLES: sem tk.winfo_screen*, com tamanho_janela
+    ! grep -q "winfo_screen" "$1" "$2" \
+        && grep -q "tamanho_janela(" "$1" && grep -q "tamanho_janela(" "$2" \
+        && grep -q "CARLA_WIN_SCALE" "$1" && grep -q "CONTROLS_WIN_SCALE" "$2"
+}
+MSG_JANELAS='feat: janelas no tamanho do monitor principal'
+REF_J=$(versao_antes "${MSG_JANELAS}" CARLA_client_module.py "${WORK}/ccm_antes_janelas.py")
+versao_antes "${MSG_JANELAS}" vehicle_controls_module.py "${WORK}/vcm_antes_janelas.py" > /dev/null
+esperar "cliente e controles medem o monitor (sem tk.winfo_screen*)" \
+    chk_janelas_usam_layout CARLA_client_module.py vehicle_controls_module.py
+negativo "janelas pelo monitor (contra ${REF_J})" \
+    chk_janelas_usam_layout "${WORK}/ccm_antes_janelas.py" "${WORK}/vcm_antes_janelas.py"
+
+echo
+if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/visualizacao/)"
+else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/visualizacao/)"; fi
+exit $(( FALHAS > 0 ? 1 : 0 ))

@@ -107,7 +107,8 @@ def test_limpeza_do_cliente_fecha_o_barramento_mesmo_com_falha(monkeypatch):
     FakeCANNetwork.instances = []
     monkeypatch.setattr(module, "CAN_Network", FakeCANNetwork)
     monkeypatch.setattr(module, "CANTrafficDisplay", FakeDisplayQueFalha)
-    monkeypatch.setattr(module.tk, "Tk", FakeTkRoot)
+    if hasattr(module, "tk"):  # versões antigas mediam a tela com o tk
+        monkeypatch.setattr(module.tk, "Tk", FakeTkRoot)
 
     def client_sem_servidor(*args, **kwargs):
         raise RuntimeError("sem servidor do CARLA")

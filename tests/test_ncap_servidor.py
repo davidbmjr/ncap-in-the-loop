@@ -1,0 +1,61 @@
+"""Argumentos do servidor do CARLA (pgrep -af CarlaUE4), sem CARLA."""
+from carregar_ncap import carregar
+
+servidor = carregar("servidor", "SERVIDOR_PATH")
+
+SH = "65041 /bin/sh ./carla-0-9-15/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound"
+BIN = ("65052 /home/u/ncap/carla-0-9-15/CarlaUE4/Binaries/Linux/CarlaUE4-Linux-Shipping CarlaUE4 "
+       "-RenderOffScreen -quality-level=Low -nosound")
+
+
+def test_par_real_sh_e_binario_nao_gera_aviso():
+    assert servidor.avisos([SH, BIN]) == []
+
+
+def test_up_ncap_com_porta_explicita():
+    linha = BIN + " -carla-rpc-port=2000"
+    assert servidor.avisos([SH, linha], porta=2000) == []
+    assert servidor.avisos([SH, linha], porta=2002) == ["servidor na porta 2000, cliente na 2002"]
+
+
+def test_com_janela():
+    linha = BIN.replace("-RenderOffScreen ", "")
+    assert servidor.avisos([linha]) == ["servidor sem -RenderOffScreen (com janela)"]
+
+
+def test_qualidade_epic_ou_padrao():
+    assert servidor.avisos([BIN.replace("Low", "Epic")]) == ["servidor com -quality-level=Epic (esperado Low)"]
+    sem = BIN.replace(" -quality-level=Low", "")
+    assert servidor.avisos([sem]) == ["servidor com -quality-level=padrão (Epic) (esperado Low)"]
+
+
+def test_dois_servidores_contam_so_os_binarios():
+    outro_sh = SH.replace("65041", "70001")
+    outro_bin = BIN.replace("65052", "70002") + " -carla-rpc-port=3000"
+    av = servidor.avisos([SH, BIN, outro_sh, outro_bin])
+    assert av == ["2 servidores do CARLA rodando nesta máquina"]
+
+
+def test_outros_processos_com_o_nome_na_linha_nao_contam():
+    shell = "105796 /bin/bash -c pgrep -af CarlaUE4; grep CarlaUE4-Linux-Shipping log"
+    editor = "2222 vim carla-0-9-15/CarlaUE4/Binaries/Linux/CarlaUE4-Linux-Shipping"
+    assert servidor.avisos([SH, BIN, shell, editor]) == []
+    assert servidor.processos(["printf", "%s\\n", SH, BIN, shell, editor]) == [SH, BIN]
+
+
+def test_nenhum_servidor():
+    assert servidor.avisos([]) and "não encontrado" in servidor.avisos([])[0]
+    assert "não encontrado" in servidor.avisos([SH])[0]   # só o .sh: o binário morreu
+
+
+def test_processos_pelo_comando():
+    assert servidor.processos(["printf", "%s\\n", SH, BIN]) == [SH, BIN]
+    assert servidor.processos(["false"]) == []
+    assert servidor.processos(["comando-que-nao-existe-xyz"]) == []
+
+
+def test_estado():
+    e = servidor.estado("localhost", 2000, comando=["printf", "%s\\n", SH, BIN])
+    assert e == {"processos": [SH, BIN], "linha": BIN, "avisos": []}
+    remoto = servidor.estado("10.0.0.5", 2000)
+    assert remoto["linha"] is None and "remoto" in remoto["avisos"][0]

@@ -1,0 +1,124 @@
+#!/bin/bash
+# =============================================================================
+# ncap/up_ncap.sh — ambiente das etapas NCAP: só o servidor do CARLA (sem
+# janela, qualidade Low) e os barramentos vcan0 (veículo) e vcan2 (radar).
+#
+# Recusa subir se o ambiente completo (1_up_environment.sh) estiver no ar:
+# vcan1, veth-s, namespaces AVTP ou os módulos do Yes, CARLA CAN.
+# Não cria vcan1, can-gw nem rede AVTP; não sobe os módulos de teclado/cliente.
+#
+# Uso: ./ncap/up_ncap.sh          (pede a senha do sudo para o vcan)
+# Depois: conda activate n4s_env && python -m ncap.run
+# Descer: ./ncap/down_ncap.sh
+# =============================================================================
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
+CARLA_FOLDER_NAME="${CARLA_FOLDER_NAME:-carla-0-9-15}"
+CARLA_PORT="${CARLA_PORT:-2000}"
+UP_NCAP_TIMEOUT="${UP_NCAP_TIMEOUT:-60}"
+VCAN_VEICULO="vcan0"
+VCAN_RADAR="vcan2"
+# shellcheck source=ncap/lib_ambiente.sh
+source "${SCRIPT_DIR}/lib_ambiente.sh"
+
+usage() {
+    cat <<FIM
+Uso: $0 [-h|--help]
+
+Sobe o ambiente das etapas NCAP:
+  1. confere que o ambiente completo (1_up_environment.sh) NÃO está no ar;
+  2. cria e ativa o ${VCAN_VEICULO} (veículo) e o ${VCAN_RADAR} (radar) [sudo];
+  3. sobe o servidor do CARLA sem janela e com qualidade Low (se já não estiver
+     rodando), com a saída em logs/carla_server.log;
+  4. espera a porta ${CARLA_PORT} responder (até UP_NCAP_TIMEOUT=${UP_NCAP_TIMEOUT} s).
+
+Variáveis: CARLA_FOLDER_NAME (padrão carla-0-9-15), CARLA_PORT (2000),
+           UP_NCAP_TIMEOUT (60)
+FIM
+}
+
+for arg in "$@"; do
+    case "${arg}" in
+        -h|--help) usage; exit 0 ;;
+        *) echo "Argumento desconhecido: ${arg}"; usage; exit 1 ;;
+    esac
+done
+
+# 1. nunca junto com o ambiente completo (antes de qualquer sudo)
+if lista=$(conflitos_ambiente_completo); then
+    recusar_conflito "${lista}" "Rode ./2_down_environment.sh antes de subir o ambiente NCAP."
+fi
+
+LOG_DIR="${REPO}/logs"
+mkdir -p "${LOG_DIR}"
+
+# 2. barramentos: reaproveita os que já existem (sem sudo); cria os que faltam
+#    e ativa os que estão DOWN
+criar=(); ativar=(); prontos=()
+for dev in "${VCAN_VEICULO}" "${VCAN_RADAR}"; do
+    case "$(estado_vcan "${dev}")" in
+        up)      prontos+=("${dev}") ;;
+        down)    ativar+=("${dev}") ;;
+        *)       criar+=("${dev}") ;;
+    esac
+done
+if [[ ${#prontos[@]} -eq 2 ]]; then
+    echo "${VCAN_VEICULO} e ${VCAN_RADAR} já existem: reaproveitados."
+elif [[ ${#prontos[@]} -eq 1 ]]; then
+    echo "${prontos[0]} já existe: reaproveitado."
+fi
+if [[ ${#criar[@]} -gt 0 ]]; then
+    echo "Criando ${criar[*]}..."
+    sudo modprobe vcan
+    for dev in "${criar[@]}"; do
+        sudo ip link add dev "${dev}" type vcan 2>/dev/null || true
+        sudo ip link set up "${dev}"
+    done
+fi
+for dev in "${ativar[@]}"; do
+    echo "Ativando ${dev} (estava DOWN)..."
+    sudo ip link set up "${dev}"
+done
+
+# 3. servidor do CARLA
+SERVIDOR_PID=""
+ja_rodando=$(pids_carla)
+if [[ -n "${ja_rodando}" ]]; then
+    echo "O servidor do CARLA já está rodando (PID ${ja_rodando}): reaproveitado."
+else
+    echo "Subindo o servidor do CARLA (sem janela, Low, porta ${CARLA_PORT}; log: logs/carla_server.log)..."
+    # stdout e stderr no log: nada em segundo plano escreve no terminal
+    ( cd "${REPO}" && exec "./${CARLA_FOLDER_NAME}/CarlaUE4.sh" -RenderOffScreen -quality-level=Low \
+        -nosound -carla-rpc-port="${CARLA_PORT}" ) > "${LOG_DIR}/carla_server.log" 2>&1 &
+    SERVIDOR_PID=$!
+fi
+
+# 4. espera a porta
+porta_aberta() { timeout 1 bash -c "</dev/tcp/127.0.0.1/${CARLA_PORT}" 2>/dev/null; }
+mostrar_log() {
+    echo "----- últimas linhas de logs/carla_server.log -----" >&2
+    tail -n 10 "${LOG_DIR}/carla_server.log" >&2 2>/dev/null
+    echo "---------------------------------------------------" >&2
+}
+echo "Esperando a porta ${CARLA_PORT} (até ${UP_NCAP_TIMEOUT} s)..."
+for ((i = 0; i < UP_NCAP_TIMEOUT; i++)); do
+    porta_aberta && break
+    if [[ -n "${SERVIDOR_PID}" ]] && ! kill -0 "${SERVIDOR_PID}" 2>/dev/null; then
+        echo "ERRO: o servidor do CARLA encerrou ao subir." >&2
+        mostrar_log
+        exit 1
+    fi
+    sleep 1
+done
+if ! porta_aberta; then
+    echo "ERRO: o servidor do CARLA não respondeu na porta ${CARLA_PORT} em ${UP_NCAP_TIMEOUT} s." >&2
+    mostrar_log
+    echo "      Rode ./ncap/down_ncap.sh para limpar." >&2
+    exit 1
+fi
+
+echo "Ambiente NCAP no ar: CARLA em localhost:${CARLA_PORT}, ${VCAN_VEICULO} e ${VCAN_RADAR}."
+echo "Próximo passo: conda activate n4s_env && python -m ncap.run"
+echo "Para descer:   ./ncap/down_ncap.sh"

@@ -27,7 +27,7 @@ import time
 
 import carla
 
-from ncap import barramento, config, estatisticas, maquina, reta
+from ncap import barramento, config, estatisticas, estabilizacao, maquina, reta
 from ncap import servidor as servidor_local
 from ncap.tempo_real import RelogioTempoReal
 
@@ -100,11 +100,12 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         raise ServidorSincrono(
             "o servidor já está em modo síncrono: outro cliente pode estar avançando a "
             "simulação, ou uma sessão anterior travou. Reinicie o servidor do CARLA.")
-    atores, configurou = [], False
+    atores, configurou, carregou = [], False, False
     try:
         if _nome_mapa(world) != op.mapa:
             log("carregando o mapa %s (estava %s)..." % (op.mapa, _nome_mapa(world)))
             world = client.load_world(op.mapa)
+            carregou = True
         ajustes = world.get_settings()
         ajustes.synchronous_mode = True
         ajustes.fixed_delta_seconds = op.passo
@@ -115,6 +116,14 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         ego, indice = criar_ego(world, op, log)
         atores.append(ego)
         world.tick()           # o ego passa a existir na simulação
+        estab = None
+        if carregou:
+            # depois de um load_world: ticks descartados (com o ego já no mundo)
+            estab = estabilizacao.estabilizar(
+                world, config.ESTABILIZACAO_APOS_MAPA_PASSOS, config.ESTABILIZACAO_APOS_MAPA_S,
+                config.ESTABILIZACAO_TETO_PASSOS, relogio=relogio)
+            log("estabilização depois do mapa: %d ticks em %.1f s (máx %.2f ms)%s" % (
+                estab["n"], estab["segundos"], estab["max_ms"], " TETO ATINGIDO" if estab["teto_atingido"] else ""))
         if op.cenario == "andando":
             ego.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
         inicio = ego.get_location()
@@ -134,8 +143,11 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
 
         v = ego.get_velocity()
         fim = ego.get_location()
-        return relatorio(client, world, op, tempos, atrasos, rt, indice,
-                         math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio))
+        r = relatorio(client, world, op, tempos, atrasos, rt, indice,
+                      math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio))
+        r["mapa_carregado"] = carregou
+        r["estabilizacao_mapa"] = estab
+        return r
     finally:
         limpar(world, original, atores, configurou, log)
 

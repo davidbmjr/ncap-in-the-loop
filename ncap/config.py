@@ -19,6 +19,16 @@ PASSOS_MEDICAO = 1000         # PROPOSTA: 10 s de simulação a 10 ms
 # ficam fora das estatísticas; aparecem à parte no relatório.
 AQUECIMENTO_PASSOS = 20
 
+# Estabilização depois de carregar o mapa (ncap/estabilizacao.py): ticks
+# descartados até cumprir as DUAS condições (não se sabe se o servidor estabiliza
+# por ticks ou por relógio).
+# PROPOSTA: 300 ticks; na bateria os picos foram até o passo 131 após o load_world.
+ESTABILIZACAO_APOS_MAPA_PASSOS = 300
+# PROPOSTA: 3 s de relógio; os 131 passos foram ~0,16 s de relógio no modo livre.
+ESTABILIZACAO_APOS_MAPA_S = 3.0
+# PROPOSTA: teto, para nunca ficar preso (a ~1 ms por tick, 3 s dão ~3000 ticks).
+ESTABILIZACAO_TETO_PASSOS = 20000
+
 # PROPOSTA: regra do passo. Deixa folga para a ponte CAN e a ECU das próximas
 # etapas: (limite do p99 do tick em s, passo em s), em ordem. p99 < 7 ms -> 10 ms;
 # p99 < 14 ms -> 20 ms; acima disso, nenhum passo (parar e decidir com o grupo).

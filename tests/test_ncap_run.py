@@ -187,7 +187,8 @@ def test_parado_nao_acelera_e_andando_acelera_em_linha_reta():
     assert len(m.atores[0].controles) == 1
 
 
-def test_carrega_o_town04_so_se_for_outro_mapa():
+def test_carrega_o_town04_so_se_for_outro_mapa(monkeypatch):
+    monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
     c = Cliente(m)
     run.executar(c, opcoes(), log=lambda *a: None)
@@ -195,6 +196,19 @@ def test_carrega_o_town04_so_se_for_outro_mapa():
     c2 = Cliente(Mundo())
     run.executar(c2, opcoes(), log=lambda *a: None)
     assert c2.mapas_carregados == []
+
+
+def test_estabiliza_depois_de_carregar_o_mapa(monkeypatch):
+    monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_PASSOS", 300)
+    monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
+    m = Mundo(mapa="Carla/Maps/Town10HD_Opt")
+    r = run.executar(Cliente(m), opcoes(), log=lambda *a: None)
+    assert m.ticks == 1 + 300 + 30         # ego + estabilização + medidos
+    assert r["mapa_carregado"] is True and r["estabilizacao_mapa"]["n"] == 300
+    assert r["tick"]["n"] == 25            # a estabilização não entra nas amostras
+    m2 = Mundo()
+    r2 = run.executar(Cliente(m2), opcoes(), log=lambda *a: None)
+    assert m2.ticks == 31 and r2["mapa_carregado"] is False and r2["estabilizacao_mapa"] is None
 
 
 def test_modo_tempo_real_conta_overruns():

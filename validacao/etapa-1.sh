@@ -171,6 +171,20 @@ negativo_pytest "servidor já síncrono é recusado (mutante: aceita)" \
     run_aceita_sincrono "test_servidor_ja_sincrono_e_recusado_sem_mexer_em_nada test_main_servidor_sincrono_sai_com_3" \
     tests/test_ncap_run.py RUN_PATH="${WORK}/run_aceita_sincrono.py"
 
+esperar "estabilização depois do mapa (ticks E relógio, com teto)" pytest_com tests/test_ncap_estabilizacao.py estabilizacao
+mutante ncap/estabilizacao.py "${WORK}/estab_uma_condicao.py" \
+    "    while (len(tempos) < passos_min or relogio() - inicio < segundos_min)" \
+    "    while (len(tempos) < passos_min and relogio() - inicio < segundos_min)"
+negativo_pytest "as DUAS condições (mutante: basta uma)" \
+    estab_uma_condicao "test_ticks_rapidos_o_relogio_manda test_ticks_lentos_os_passos_mandam test_teto_impede_laco_sem_fim" \
+    tests/test_ncap_estabilizacao.py ESTABILIZACAO_PATH="${WORK}/estab_uma_condicao.py"
+mutante ncap/run.py "${WORK}/run_sem_estabilizar.py" "        if carregou:
+            # depois" "        if False:
+            # depois"
+negativo_pytest "run.py estabiliza depois de carregar o mapa (mutante: não estabiliza)" \
+    run_sem_estabilizar test_estabiliza_depois_de_carregar_o_mapa \
+    tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_estabilizar.py"
+
 echo; echo "== 3b. medir_desempenho: pior p99, decisão final, resumo com o estado da máquina"
 esperar "consolidar/decisao_final/texto_resumo" pytest_com tests/test_ncap_medir.py medir
 mutante ncap/medir_desempenho.py "${WORK}/medir_melhor_p99.py" \

@@ -114,9 +114,10 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
     try:
         if _nome_mapa(world) != op.mapa:
             log("carregando o mapa %s (estava %s)..." % (op.mapa, _nome_mapa(world)))
-            log("AVISO: load_world num servidor que já rodou o run.py pode derrubar o CARLA 0.9.15 "
-                "(problema conhecido). Prefira reiniciar: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh "
-                "(o up_ncap já sobe no %s)." % config.MAPA)
+            log("AVISO: troca de mapa (load_world). No CARLA 0.9.15 ela já derrubou o servidor "
+                "(problema conhecido), nas duas vezes depois de outras execuções do run.py; "
+                "num servidor que já rodou o run.py, prefira reiniciar: "
+                "./ncap/down_ncap.sh && ./ncap/up_ncap.sh.")
             world = client.load_world(op.mapa)
             carregou = True
         ajustes = world.get_settings()

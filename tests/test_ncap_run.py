@@ -481,7 +481,7 @@ def test_load_world_avisa_para_reiniciar(monkeypatch):
     monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
     linhas = []
     run.executar(Cliente(Mundo(mapa="Carla/Maps/Town01")), opcoes(), log=linhas.append)
-    assert any(l.startswith("AVISO: load_world") and "down_ncap" in l for l in linhas)
+    assert any(l.startswith("AVISO: troca de mapa (load_world)") and "down_ncap" in l for l in linhas)
 
 
 def test_main_publica_no_vcan0_por_padrao():

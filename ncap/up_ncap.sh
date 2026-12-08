@@ -100,6 +100,8 @@ else
         -RenderOffScreen -quality-level=Low \
         -nosound -carla-rpc-port="${CARLA_PORT}" ) > "${LOG_DIR}/carla_server.log" 2>&1 &
     SERVIDOR_PID=$!
+    # marca: este servidor foi subido pelo up_ncap (o validacao/etapa-2.sh exige o mapa nele)
+    echo "${SERVIDOR_PID}" > "${LOG_DIR}/up_ncap_servidor.pid"
 fi
 
 # 4. espera a porta

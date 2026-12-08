@@ -360,6 +360,21 @@ if porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
     pgrep -af CarlaUE4-Linux-Shipping | grep -v pgrep > "${EVID}/servidor.txt"
     echo "servidor: $(cat "${EVID}/servidor.txt")"
     ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"
+    # D4: mapa registrado ANTES do 1º run.py desta validação. Num servidor subido pelo
+    # up_ncap (marca logs/up_ncap_servidor.pid = PID do CarlaUE4.sh), tem que ser o Town04.
+    MAPA_ANTES="${ANTES##* }"
+    echo "mapa antes do 1º run.py: ${MAPA_ANTES:-?}" | tee "${EVID}/mapa_antes.txt"
+    do_up_ncap() {
+        local pid; pid=$(cat logs/up_ncap_servidor.pid 2>/dev/null) || return 1
+        [[ -n "${pid}" ]] && ps -p "${pid}" -o args= 2>/dev/null | grep -q "CarlaUE4.sh"
+    }
+    if do_up_ncap; then
+        echo "servidor subido pelo up_ncap (PID $(cat logs/up_ncap_servidor.pid))" | tee -a "${EVID}/mapa_antes.txt"
+        esperar "servidor do up_ncap já no Town04 antes do 1º run.py (D4; mapa: ${MAPA_ANTES:-?})" \
+            test "${MAPA_ANTES}" = "Town04"
+    else
+        echo "servidor não foi subido pelo up_ncap: mapa só registrado" | tee -a "${EVID}/mapa_antes.txt"
+    fi
     pytest_carla() { "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/ -v > "${EVID}/pytest_carla.txt" 2>&1; }
     esperar "pytest -m carla (velocidade = get_velocity até 1 LSB, quadros por passo, sinais ISO, Etapa 1)" pytest_carla
     tail -1 "${EVID}/pytest_carla.txt"
@@ -384,8 +399,10 @@ if porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
     esperar "períodos e contadores no candump -ta dentro da tolerância (rc=${RC_P})" test "${RC_P}" -eq 0
     # negativo com dados reais: a mesma captura sem um quadro do 0x120 tem que reprovar
     awk 'BEGIN{n=0} / 120 +\[8\]/{n++; if (n==1500) next} {print}' "${EVID}/candump_realtime.txt" > "${WORK}/captura_sem_1.txt"
-    negativo "periodos.py na captura real sem 1 quadro do 0x120" \
+    periodos_sem_1() {
         "${PY}" -m ncap.periodos "${WORK}/captura_sem_1.txt" --passos "${PASSOS_RT}" > "${EVID}/periodos_negativo.txt" 2>&1
+    }
+    negativo "periodos.py na captura real sem 1 quadro do 0x120" periodos_sem_1
 
     DEPOIS=$(estado_servidor); echo "servidor depois: ${DEPOIS}"
     esperar "servidor de volta ao modo assíncrono (get_settings: ${DEPOIS})" \

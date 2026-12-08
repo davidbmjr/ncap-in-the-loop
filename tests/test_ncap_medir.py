@@ -149,6 +149,18 @@ def test_resumo_mostra_laco_custo_da_ponte_e_confirma_o_passo():
     assert "SEM a ECU" in texto and "Etapa 6" in texto
 
 
+def test_resumo_mostra_as_saturacoes_de_todas_as_execucoes():
+    """Saturações por execução na tabela do laço (não só as da 1ª, como no custo da ponte)."""
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8])
+    m["resultados"][1]["ponte"] = dict(m["resultados"][1]["ponte"], saturacoes={"LongAccel": 4, "LatAccel": 2})
+    texto = medir.texto_resumo(relatorio_laco(m))
+    cab = next(l for l in texto.splitlines() if "laço p99" in l)
+    assert cab.split()[-1] == "saturações"
+    sat = {l.split()[0]: l.split()[-1] for l in texto.splitlines() if l.split()[:1] and l.split()[0] in
+           ("parado_livre_10ms", "andando_livre_10ms") and len(l.split()) == 9}
+    assert sat == {"parado_livre_10ms": "0", "andando_livre_10ms": "LatAccel:2,LongAccel:4"}
+
+
 def test_laco_com_pico_acima_de_2_passos_nao_cabe():
     m = medicao_laco([1.5, 1.6, 1.7, 1.8], maximos=(4.0, 21.0, 4.0, 4.0))
     rel = relatorio_laco(m)

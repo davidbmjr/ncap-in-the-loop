@@ -78,15 +78,21 @@ def tabela(resultados):
 
 
 def tabela_laco(resultados):
-    """Laço completo, tick e o que a ponte soma (laço − tick), em ms."""
-    linhas = ["%-26s %9s %9s %9s %9s %8s %11s %11s" % (
-        "execução", "tick p99", "laço méd", "laço p99", "laço máx", "> passo", "ponte p99", "ponte máx")]
+    """Laço completo, tick e o que a ponte soma (laço − tick), em ms; saturações de cada execução."""
+    linhas = ["%-26s %9s %9s %9s %9s %8s %11s %11s  %s" % (
+        "execução", "tick p99", "laço méd", "laço p99", "laço máx", "> passo", "ponte p99", "ponte máx",
+        "saturações")]
     for r in resultados:
         t, l, d = r["tick"], r["laco"], r["laco_menos_tick"]
-        linhas.append("%-26s %9.2f %9.2f %9.2f %9.2f %8d %11.3f %11.3f" % (
+        linhas.append("%-26s %9.2f %9.2f %9.2f %9.2f %8d %11.3f %11.3f  %s" % (
             nome_execucao(r), t["p99_ms"], l["media_ms"], l["p99_ms"], l["max_ms"], r["laco_acima_do_passo"],
-            d["p99_ms"], d["max_ms"]))
+            d["p99_ms"], d["max_ms"], _saturacoes(r)))
     return linhas
+
+
+def _saturacoes(r):
+    s = (r.get("ponte") or {}).get("saturacoes") or {}
+    return ",".join("%s:%d" % kv for kv in sorted(s.items())) or "0"
 
 
 def custo_da_ponte(resultados):

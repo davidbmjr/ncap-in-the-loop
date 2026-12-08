@@ -7,6 +7,7 @@ DBC_PATH="${DBC_PATH:-data/carla.dbc}"
 VCAN_INTERFACE="${VCAN_INTERFACE:-vcan0}"
 MAP="${MAP:-}"
 AVTP_CAPTURE="${AVTP_CAPTURE:-0}"
+MODULE_CHECK_SECONDS="${MODULE_CHECK_SECONDS:-5}"
 AVTP_DIR="${SCRIPT_DIR}/avtp_network"
 
 usage() {
@@ -40,6 +41,8 @@ Environment variables:
   VCAN_INTERFACE        Virtual CAN interface name, overridden by --vcan if provided (default: vcan0)
   MAP                   CARLA map name, overridden by --map if provided
   VK_ICD_FILENAMES      Force a specific Vulkan ICD file (skips auto-detection)
+  MODULE_CHECK_SECONDS  Seconds to wait before checking that both modules are still
+                        running (default: 5)
   AVTP_CAPTURE          1 = record AVTP traffic to avtp_capture_*.pcap (default: 0, off;
                         each file can exceed 1.5 GB)
 EOF
@@ -171,10 +174,38 @@ read -p "Pressione [ENTER] AQUI após iniciar o receiver para subir os clientes 
 echo "Starting CARLA client module... (log: logs/carla_client.log)"
 sudo ${SUDO_ENV} "${PYTHON_EXEC}" -u "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" \
     > "${LOG_DIR}/carla_client.log" 2>&1 &
+CLIENT_PID=$!
 
 echo "Starting vehicle controls module... (log: logs/vehicle_controls.log)"
 sudo ${SUDO_ENV} "${PYTHON_EXEC}" -u "${SCRIPT_DIR}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${VCAN_INTERFACE}" \
     > "${LOG_DIR}/vehicle_controls.log" 2>&1 &
+CONTROLS_PID=$!
+
+# Confere se os módulos continuam de pé (ex.: --map com nome errado derruba o
+# cliente logo depois de subir). O PID é o do sudo, que sai junto com o python.
+# Usa ps (e não kill -0): o sudo roda como root e o kill -0 do usuário daria EPERM.
+modulo_vivo() {
+    local estado
+    estado=$(ps -o stat= -p "$1" 2>/dev/null) && [[ -n "${estado}" && "${estado}" != Z* ]]
+}
+echo "Conferindo os módulos em ${MODULE_CHECK_SECONDS} s..."
+sleep "${MODULE_CHECK_SECONDS}"
+MODULO_MORTO=0
+for modulo in "CARLA_client_module:${CLIENT_PID}:carla_client.log" \
+              "vehicle_controls_module:${CONTROLS_PID}:vehicle_controls.log"; do
+    IFS=: read -r nome pid arquivo <<< "${modulo}"
+    if ! modulo_vivo "${pid}"; then
+        echo "ERRO: ${nome} encerrou; veja logs/${arquivo}" >&2
+        echo "----- últimas linhas de logs/${arquivo} -----" >&2
+        tail -n 10 "${LOG_DIR}/${arquivo}" >&2
+        echo "---------------------------------------------" >&2
+        MODULO_MORTO=1
+    fi
+done
+if [[ ${MODULO_MORTO} -ne 0 ]]; then
+    echo "O ambiente NÃO está completo. Rode ./2_down_environment.sh para limpar." >&2
+    exit 1
+fi
 
 echo "Environment is completely up!"
 echo "Para acompanhar os módulos: tail -f logs/carla_client.log logs/vehicle_controls.log"

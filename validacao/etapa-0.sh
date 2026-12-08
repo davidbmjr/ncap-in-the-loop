@@ -93,9 +93,12 @@ STUBS="${WORK}/bin"; mkdir -p "${STUBS}" "${WORK}/conda/bin"
 FAKE_PY="${WORK}/conda/bin/python"
 cat > "${FAKE_PY}" <<'EOF'
 #!/bin/bash
-# python falso: imita o log da câmera, uma linha por quadro
+# python falso: imita o log da câmera, uma linha por quadro. Fica vivo 3 s
+# (FAKE_PY_MODO=morre: sai na hora com erro, como um módulo que cai ao subir).
 echo "  [TX MPEG-TS] Frame     1  (python falso) args: $*"
 echo "stderr do python falso" >&2
+[[ "${FAKE_PY_MODO:-vive}" == morre ]] && exit 1
+exec -a "$0 (python falso vivo)" /usr/bin/sleep 3
 EOF
 cat > "${STUBS}/sudo" <<'EOF'
 #!/bin/bash
@@ -107,8 +110,11 @@ exit 0
 EOF
 cat > "${STUBS}/sleep" <<'EOF'
 #!/bin/bash
-# não dorme; com SLEEP_LOG definido, registra a duração pedida
+# com SLEEP_LOG definido, registra a duração pedida; dorme duração × SLEEP_SCALE
+# (padrão 0: não dorme)
 [[ -n "${SLEEP_LOG:-}" ]] && echo "$*" >> "${SLEEP_LOG}"
+d=$(LC_ALL=C awk -v d="${1:-0}" -v k="${SLEEP_SCALE:-0}" 'BEGIN { printf "%.3f", d * k }')
+[[ "${d}" != "0.000" ]] && exec /usr/bin/sleep "${d}"
 exit 0
 EOF
 # Tabela de processos falsa, como o "pgrep -af" mostrou com o ambiente no ar
@@ -162,10 +168,11 @@ run_up() {
     [[ "${UP_PIPE:-0}" == 1 ]] && cmd="bash 1_up_environment.sh | cat"
     ( cd "${sb}" && env -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u AVTP_CAPTURE \
         PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" FAKE_PY="${FAKE_PY}" \
-        CARLA_FOLDER_NAME=nao_existe VK_ICD_FILENAMES=stub "$@" \
+        CARLA_FOLDER_NAME=nao_existe VK_ICD_FILENAMES=stub SLEEP_SCALE="${UP_SLEEP_SCALE:-0.1}" "$@" \
         timeout "${UP_TIMEOUT:-30}" bash -c "${cmd}" < "${UP_STDIN:-/dev/null}" > "${sb}/saida.txt" 2>&1 )
     echo $? > "${sb}/rc"
     [[ -f "${sb}/logs/carla_server.log" ]] && cp "${sb}/logs/carla_server.log" "${EVID}/up_${tag}_carla_server.log"
+    limpar_processos   # servidor e pythons falsos que ainda estejam vivos
     # os módulos sobem em segundo plano: espera o python falso escrever os logs
     for _ in $(seq 30); do
         [[ -s "${sb}/logs/carla_client.log" && -s "${sb}/logs/vehicle_controls.log" ]] && break
@@ -236,6 +243,13 @@ chk_pipe() {     # com pipe, a subida termina; a saída do servidor vai para log
         && grep -q "servidor falso: stdout" "${sb}/logs/carla_server.log" 2>/dev/null \
         && grep -q "servidor falso: stderr" "${sb}/logs/carla_server.log" \
         && ! grep -q "servidor falso" "${sb}/saida.txt"
+}
+chk_modulo_morto() { # um módulo que cai logo depois de subir faz o 1_up falhar, com o log
+    local sb; sb=$(sb_up "$1"); local rc; rc=$(cat "${sb}/rc")
+    [[ ${rc} -ne 0 && ${rc} -ne 124 ]] \
+        && grep -q "ERRO: CARLA_client_module encerrou; veja logs/carla_client.log" "${sb}/saida.txt" \
+        && grep -q "stderr do python falso" "${sb}/saida.txt" \
+        && ! grep -q "Environment is completely up!" "${sb}/saida.txt"
 }
 chk_read() {     # o read -p não trava com stdin fechado: termina e chega ao fim
     local sb; sb=$(sb_up "$1"); local rc; rc=$(cat "${sb}/rc")
@@ -379,6 +393,15 @@ UP_PIPE=1 UP_TIMEOUT=10 run_up "${WORK}/1_up_antes_servidor.sh" pipe_antes \
 limpar_processos
 esperar "com '| cat' a subida termina (rc=$(cat "$(sb_up pipe)/rc")) e o servidor escreve em logs/carla_server.log" chk_pipe pipe
 negativo "subida com pipe termina (contra ${REF_SERVIDOR}, rc=$(cat "$(sb_up pipe_antes)/rc"))" chk_pipe pipe_antes
+
+echo; echo "== 5c. módulo que cai logo depois de subir"
+MSG_MODULOS='fix: 1_up confere se os módulos continuam de pé'
+REF_MODULOS=$(versao_antes "${MSG_MODULOS}" 1_up_environment.sh "${WORK}/1_up_antes_modulos.sh")
+run_up 1_up_environment.sh modulo_morto CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda" FAKE_PY_MODO=morre
+run_up "${WORK}/1_up_antes_modulos.sh" modulo_morto_antes CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda" FAKE_PY_MODO=morre
+esperar "módulo morto: 1_up sai com erro (rc=$(cat "$(sb_up modulo_morto)/rc")) e mostra o log" chk_modulo_morto modulo_morto
+negativo "1_up detecta módulo morto (contra ${REF_MODULOS}, rc=$(cat "$(sb_up modulo_morto_antes)/rc"))" chk_modulo_morto modulo_morto_antes
+esperar "módulos vivos: 1_up termina com rc=0 (rc=$(cat "$(sb_up com_conda)/rc"))" test "$(cat "$(sb_up com_conda)/rc")" -eq 0
 
 echo; echo "== 6. descida"
 run_down 2_down_environment.sh novo

@@ -6,7 +6,8 @@
 # stubs no PATH:
 #   sudo   registra os argumentos e só executa o python falso;
 #   sleep  retorna na hora;
-#   pgrep  devolve um PID impossível (99999999), nunca o do CARLA.
+#   pgrep  aplica o padrão a uma tabela de processos falsa (PIDs impossíveis,
+#          acima do pid_max), sem linha do CarlaUE4: nunca acha um processo real.
 # Nada de verdade sobe, desce ou morre: nem o servidor do CARLA, nem o vcan.
 #
 # Cada verificação positiva tem a negativa: a mesma verificação roda contra
@@ -23,7 +24,9 @@ mkdir -p "${EVID}"
 cd "${REPO}" || exit 2
 
 PRESERVE="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR"
-FAKE_PID=99999999   # acima do pid_max do Linux (4194304): nunca é um processo real
+# PIDs acima do pid_max do Linux (4194304): nunca são processos reais.
+# Por módulo: dois "sudo ..." (o sudo-rs cria dois) e o python (final 3).
+PID_CONTROLES=99999913; PID_CLIENTE=99999923; PID_RECEIVER=99999933
 
 WORK="$(mktemp -d)"
 # Limpeza segura: só apaga/mata algo se WORK for o diretório criado pelo mktemp.
@@ -108,9 +111,31 @@ cat > "${STUBS}/sleep" <<'EOF'
 [[ -n "${SLEEP_LOG:-}" ]] && echo "$*" >> "${SLEEP_LOG}"
 exit 0
 EOF
-cat > "${STUBS}/pgrep" <<EOF
+# Tabela de processos falsa, como o "pgrep -af" mostrou com o ambiente no ar
+PROC_TABLE="${WORK}/proc_table.txt"
+PYB=/home/usuario/miniconda3/envs/n4s_env/bin/python
+cat > "${PROC_TABLE}" <<EOF
+99999911 sudo ${PRESERVE} ${PYB} -u /proj/vehicle_controls_module.py --dbc data/carla.dbc --vcan vcan0
+99999912 sudo ${PRESERVE} ${PYB} -u /proj/vehicle_controls_module.py --dbc data/carla.dbc --vcan vcan0
+${PID_CONTROLES} ${PYB} -u /proj/vehicle_controls_module.py --dbc data/carla.dbc --vcan vcan0
+99999921 sudo ${PRESERVE} ${PYB} -u /proj/CARLA_client_module.py --vcan vcan0 --map Town04
+99999922 sudo ${PRESERVE} ${PYB} -u /proj/CARLA_client_module.py --vcan vcan0 --map Town04
+${PID_CLIENTE} ${PYB} -u /proj/CARLA_client_module.py --vcan vcan0 --map Town04
+99999931 sudo ${PRESERVE} ip netns exec receiver ${PYB} avtp_network/receiver.py -i veth-r -o logs/
+99999932 sudo ${PRESERVE} ip netns exec receiver ${PYB} avtp_network/receiver.py -i veth-r -o logs/
+${PID_RECEIVER} ${PYB} avtp_network/receiver.py -i veth-r -o logs/
+EOF
+cat > "${STUBS}/pgrep" <<'EOF'
 #!/bin/bash
-case "\$*" in *CarlaUE4*) exit 1 ;; *) echo ${FAKE_PID} ;; esac
+# pgrep falso: [-d DELIM] [-f] PADRÃO, aplicado (ERE) às linhas de comando da PROC_TABLE
+delim=$'\n'; pat=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in -d) delim=$2; shift 2 ;; -f|-a) shift ;; *) pat=$1; shift ;; esac
+done
+out=()
+while read -r pid cmd; do [[ ${cmd} =~ ${pat} ]] && out+=("${pid}"); done < "${PROC_TABLE}"
+[[ ${#out[@]} -eq 0 ]] && exit 1
+(IFS="${delim}"; echo "${out[*]}")
 EOF
 chmod +x "${FAKE_PY}" "${STUBS}"/*
 
@@ -143,7 +168,7 @@ run_down() {
     sb_seguro "${sb}" || { echo "[aviso] sandbox inválido: ${sb}"; return 1; }
     rm -rf "${sb}"; mkdir -p "${sb}/avtp_network"
     cp "${src}" "${sb}/2_down_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"; : > "${sb}/sleep.log"
-    ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" SLEEP_LOG="${sb}/sleep.log" FAKE_PY="${FAKE_PY}" \
+    ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" SLEEP_LOG="${sb}/sleep.log" FAKE_PY="${FAKE_PY}" PROC_TABLE="${PROC_TABLE}" \
         timeout 30 bash 2_down_environment.sh < /dev/null > "${sb}/saida.txt" 2>&1 )
     echo "rc=$?" >> "${sb}/saida.txt"
     cp "${sb}/saida.txt" "${EVID}/down_${tag}_terminal.txt"
@@ -210,7 +235,18 @@ chk_down_veth() { # apaga o veth-s DEPOIS do teardown
 }
 chk_down_sudo_kill() { # os 3 processos Python são mortos via sudo, e a espera usa sudo kill -0
     local log; log="$(sb_down "$1")/sudo.log"
-    [[ $(grep -cx "sudo kill ${FAKE_PID}" "${log}") -ge 3 ]] && grep -qx "sudo kill -0 ${FAKE_PID}" "${log}"
+    local pid
+    for pid in ${PID_CONTROLES} ${PID_CLIENTE} ${PID_RECEIVER}; do
+        grep -qE "^sudo kill( [0-9]+)* ${pid}( |\$)" "${log}" || return 1
+    done
+    grep -qE "^sudo kill -0( [0-9]+)* ${PID_CLIENTE}( |\$)" "${log}"
+}
+chk_down_pgrep_python() { # o kill vai só para o python de cada módulo, nunca para os sudo
+    local log; log="$(sb_down "$1")/sudo.log"
+    grep -E '^sudo kill' "${log}" > "${EVID}/down_$1_kills.txt"
+    grep -qx "sudo kill ${PID_CONTROLES}" "${log}" && grep -qx "sudo kill ${PID_CLIENTE}" "${log}" \
+        && grep -qx "sudo kill ${PID_RECEIVER}" "${log}" \
+        && ! grep -E '^sudo kill' "${log}" | grep -qE '999999[123][12]'
 }
 # Espera de 10 s de verdade antes do kill -9 do cliente. O stub do kill -0 diz
 # sempre "vivo", então a descida espera o tempo todo: 50 esperas de 0,2 s
@@ -221,13 +257,17 @@ ESPERA_TOTAL="10.0"
 chk_down_espera() {
     local sb log n9 n0 total
     sb=$(sb_down "$1"); log="${sb}/sudo.log"
-    n9=$(grep -nx "sudo kill -9 ${FAKE_PID}" "${log}" | head -1 | cut -d: -f1)
+    n9=$(grep -nE "^sudo kill -9( [0-9]+)* ${PID_CLIENTE}( |\$)" "${log}" | head -1 | cut -d: -f1)
     if [[ -z "${n9}" ]]; then echo "sem 'sudo kill -9'" > "${EVID}/down_$1_espera.txt"; return 1; fi
-    n0=$(head -n "${n9}" "${log}" | grep -cx "sudo kill -0 ${FAKE_PID}")
+    n0=$(head -n "${n9}" "${log}" | grep -cE "^sudo kill -0( [0-9]+)* ${PID_CLIENTE}( |\$)")
     total=$(LC_ALL=C awk '{s += $1} END {printf "%.1f", s}' "${sb}/sleep.log")
     echo "'sudo kill -0' antes do 'sudo kill -9': ${n0} (esperado ${ESPERA_KILL0}); espera total: ${total} s (esperado ${ESPERA_TOTAL})" \
         > "${EVID}/down_$1_espera.txt"
     [[ ${n0} -eq ${ESPERA_KILL0} && "${total}" == "${ESPERA_TOTAL}" ]]
+}
+chk_pytest_sigterm() { # CCM VCM TAG: SIGTERM repetido e limpeza protegida do cliente
+    CCM_PATH="$1" VCM_PATH="$2" "${PY}" -B -m pytest -p no:cacheprovider tests/test_sigterm.py -v \
+        > "${EVID}/pytest_sigterm_$3.txt" 2>&1
 }
 chk_pytest_vcm() { # teste do shutdown do barramento contra um vehicle_controls_module.py
     VCM_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_vehicle_controls_shutdown.py -v \
@@ -241,6 +281,13 @@ rc=$?; tail -1 "${EVID}/pytest.txt"
 esperar "pytest tests/ passa" test ${rc} -eq 0
 esperar "teste do shutdown do CAN passa no código novo" chk_pytest_vcm "${REPO}/vehicle_controls_module.py" novo
 negativo "teste do shutdown do CAN" chk_pytest_vcm "${OLD}/vehicle_controls_module.py" antigo
+MSG_SIGTERM='fix: SIGTERM múltiplo interrompia a limpeza do cliente CARLA'
+REF_SIGTERM=$(versao_antes "${MSG_SIGTERM}" CARLA_client_module.py "${WORK}/ccm_antes_sigterm.py")
+versao_antes "${MSG_SIGTERM}" vehicle_controls_module.py "${WORK}/vcm_antes_sigterm.py" > /dev/null
+esperar "2º SIGTERM não interrompe a limpeza; finally do cliente protegido" \
+    chk_pytest_sigterm "${REPO}/CARLA_client_module.py" "${REPO}/vehicle_controls_module.py" novo
+negativo "SIGTERM idempotente e finally protegido (contra ${REF_SIGTERM})" \
+    chk_pytest_sigterm "${WORK}/ccm_antes_sigterm.py" "${WORK}/vcm_antes_sigterm.py" antes_sigterm
 
 echo; echo "== 1b. dependências (0_install_dependencies.sh)"
 esperar "0_install instala ffmpeg (ffplay do receiver)" chk_ffmpeg 0_install_dependencies.sh
@@ -293,6 +340,10 @@ esperar "descida apaga o veth-s depois do teardown" chk_down_veth novo
 negativo "veth-s apagado na descida" chk_down_veth antigo
 esperar "descida mata os módulos com sudo kill (e espera com sudo kill -0)" chk_down_sudo_kill novo
 negativo "sudo kill na descida" chk_down_sudo_kill antigo
+REF_PGREP=$(versao_antes "${MSG_SIGTERM}" 2_down_environment.sh "${WORK}/2_down_antes_pgrep.sh")
+run_down "${WORK}/2_down_antes_pgrep.sh" antes_pgrep
+esperar "descida mata só o python de cada módulo (não os 2 sudo)" chk_down_pgrep_python novo
+negativo "kill só no python (contra ${REF_PGREP}, que mata os sudo também)" chk_down_pgrep_python antes_pgrep
 esperar "descida espera 10 s pelo cliente antes do kill -9 ($(chk_down_espera novo; cat "${EVID}/down_novo_espera.txt"))" chk_down_espera novo
 # Negativo da espera: a versão logo antes da correção do laço (já com sudo kill -0,
 # mas 10 × 0,2 s = 2 s). Antes do commit existir, essa versão é o HEAD.

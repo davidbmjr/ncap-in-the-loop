@@ -402,6 +402,16 @@ def keyboard_parser_loop(dbc_path="data/carla.dbc", vcan_channel=None):
     sys.exit(0)
 
 
+def _sigterm_handler(signum, frame):
+    """SIGTERM: sai uma vez só. Os sinais seguintes são ignorados.
+
+    Com o sudo-rs há dois processos sudo repassando o mesmo SIGTERM; um segundo
+    SystemExit no meio do finally pularia o shutdown do barramento CAN.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(0)
+
+
 def print_key_bindings():
     bindings = [
         ("W / ↑",       "Throttle (hold)"),
@@ -448,8 +458,8 @@ def main():
     )
     args = parser.parse_args()
 
-    # Ensure SIGTERM (e.g. from environment_down.sh) also exits cleanly
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # Ensure SIGTERM (e.g. from 2_down_environment.sh) also exits cleanly
+    signal.signal(signal.SIGTERM, _sigterm_handler)
 
     print("Sending commands through CAN bus")
     print_key_bindings()

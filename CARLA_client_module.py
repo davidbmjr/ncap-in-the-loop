@@ -38,6 +38,24 @@ from can_network.network import CAN_Network, VCAN_CHANNEL
 from gui import CANTrafficDisplay, HUD, KeyboardControl, World
 
 
+def _cleanup_step(name, func):
+    """Roda um passo da limpeza sem deixar uma exceção pular os seguintes."""
+    try:
+        func()
+    except Exception as err:
+        print(f"[cleanup] {name} falhou: {err!r}")
+
+
+def _sigterm_handler(signum, frame):
+    """SIGTERM: sai uma vez só. Os sinais seguintes são ignorados.
+
+    Com o sudo-rs há dois processos sudo repassando o mesmo SIGTERM; um segundo
+    SystemExit no meio do finally pulava o shutdown do barramento CAN.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(0)
+
+
 def game_loop(args):
     pygame.init()
     pygame.font.init()
@@ -129,31 +147,26 @@ def game_loop(args):
             pygame.display.flip()
 
     finally:
+        # Cada passo da limpeza é protegido: uma falha (ou um sinal no meio) não pode
+        # pular os seguintes, em especial o shutdown do barramento CAN.
         # Stop CARLA sensor streams first so the server can close sessions cleanly
         # before any other teardown that might talk to the server or tear down the
         # CAN interface.
         if world is not None:
-            try:
-                world.destroy()
-            except Exception:
-                pass
+            _cleanup_step("world.destroy", world.destroy)
 
-        can_display.stop()
-        can_bus.bus.shutdown()
+        _cleanup_step("can_display.stop", can_display.stop)
+        _cleanup_step("can_bus.bus.shutdown", can_bus.bus.shutdown)
 
-        try:
-            if original_settings:
-                sim_world.apply_settings(original_settings)
-        except Exception:
-            pass
+        if original_settings:
+            _cleanup_step("apply_settings", lambda: sim_world.apply_settings(original_settings))
 
-        try:
+        def _stop_recorder():
             if world and world.recording_enabled:
                 client.stop_recorder()
-        except Exception:
-            pass
 
-        pygame.quit()
+        _cleanup_step("stop_recorder", _stop_recorder)
+        _cleanup_step("pygame.quit", pygame.quit)
 
 
 def main():
@@ -237,7 +250,7 @@ def main():
 
     print(__doc__)
 
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGTERM, _sigterm_handler)
 
     try:
         game_loop(args)

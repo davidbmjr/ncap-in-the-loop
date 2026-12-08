@@ -33,9 +33,18 @@ VCAN_INTERFACE="${VCAN_INTERFACE:-vcan0}"
 # usuário receberia EPERM (e o kill -0 do laço de espera falharia na hora).
 # Por isso usam sudo kill. O servidor do CARLA roda como o usuário.
 
+# pgrep_python SCRIPT: PIDs só do processo python que roda SCRIPT. O sudo-rs cria
+# dois processos "sudo ... python SCRIPT" e ambos repassariam o SIGTERM ao python
+# (sinais repetidos interrompiam a limpeza do cliente). Por isso o padrão exige
+# que a linha de comando COMECE pelo python. O receiver também entra, porque o
+# "ip netns exec" faz exec do python.
+pgrep_python() {
+    pgrep -d ' ' -f "^[^ ]*python[0-9.]* .*$1"
+}
+
 # Stop vehicle controls module
 echo "Stopping vehicle controls module..."
-VEHICLE_CONTROLS_PID=$(pgrep -d ' ' -f "vehicle_controls_module.py")
+VEHICLE_CONTROLS_PID=$(pgrep_python "vehicle_controls_module\.py")
 if [ -n "$VEHICLE_CONTROLS_PID" ]; then
     sudo kill $VEHICLE_CONTROLS_PID
     echo "vehicle_controls_module (PID $VEHICLE_CONTROLS_PID) stopped."
@@ -46,7 +55,7 @@ fi
 # Stop CARLA client module and wait for it to exit so sensor streams are
 # cleanly closed before the CARLA server is killed.
 echo "Stopping CARLA client module..."
-CARLA_CLIENT_PID=$(pgrep -d ' ' -f "CARLA_client_module.py")
+CARLA_CLIENT_PID=$(pgrep_python "CARLA_client_module\.py")
 if [ -n "$CARLA_CLIENT_PID" ]; then
     sudo kill $CARLA_CLIENT_PID
     echo "Waiting for CARLA_client_module (PID $CARLA_CLIENT_PID) to exit..."
@@ -72,7 +81,7 @@ fi
 
 # Stop AVTP Receiver (caso esteja a rodar em background ou num terminal)
 echo "Stopping AVTP receiver..."
-RECEIVER_PID=$(pgrep -d ' ' -f "receiver.py")
+RECEIVER_PID=$(pgrep_python "receiver\.py")
 if [ -n "$RECEIVER_PID" ]; then
     sudo kill $RECEIVER_PID 2>/dev/null || true
     echo "AVTP receiver (PID $RECEIVER_PID) stopped."

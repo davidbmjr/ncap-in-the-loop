@@ -187,6 +187,265 @@ esperar "python -m ncap.run --bus valuecan: código 2, 'não implementado'" chk_
 chk_help() { "${PY}" -m ncap.run --help > "${EVID}/run_help.txt" 2>&1 && grep -q -- "--bus {vcan,valuecan}" "${EVID}/run_help.txt"; }
 esperar "--help lista --bus {vcan,valuecan}" chk_help
 
+echo; echo "== 5. ncap/up_ncap.sh e ncap/down_ncap.sh no sandbox (stubs: sudo, ip, pgrep, sleep)"
+STUBS="${WORK}/bin"; mkdir -p "${STUBS}"
+cat > "${STUBS}/sudo" <<'STUB'
+#!/bin/bash
+# sudo falso: só registra
+echo "sudo $*" >> "${STUB_LOG}"
+exit 0
+STUB
+cat > "${STUBS}/ip" <<'STUB'
+#!/bin/bash
+# ip falso: "link show dev X" acha X se estiver em FAKE_LINKS; "netns list" lista FAKE_NETNS
+case "$1 $2" in
+    "link show") dev="${@: -1}"
+        [[ " ${FAKE_LINKS:-} " == *" ${dev} "* ]] && { echo "9: ${dev}: <NOARP,UP,LOWER_UP>"; exit 0; }
+        echo "Device \"${dev}\" does not exist." >&2; exit 1 ;;
+    "netns list") for n in ${FAKE_NETNS:-}; do echo "${n} (id: 0)"; done; exit 0 ;;
+esac
+echo "ip falso: comando inesperado sem sudo: $*" >&2; exit 0
+STUB
+cat > "${STUBS}/pgrep" <<'STUB'
+#!/bin/bash
+# pgrep falso: [-d DELIM] [-f] PADRÃO, aplicado (ERE) às linhas da PROC_TABLE
+delim=$'\n'; pat=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in -d) delim=$2; shift 2 ;; -f|-a) shift ;; *) pat=$1; shift ;; esac
+done
+out=()
+[[ -f "${PROC_TABLE:-}" ]] && while read -r pid cmd; do [[ ${cmd} =~ ${pat} ]] && out+=("${pid}"); done < "${PROC_TABLE}"
+[[ ${#out[@]} -eq 0 ]] && exit 1
+(IFS="${delim}"; echo "${out[*]}")
+STUB
+cat > "${STUBS}/sleep" <<'STUB'
+#!/bin/bash
+# dorme duração × SLEEP_SCALE (padrão 0.02)
+d=$(LC_ALL=C awk -v d="${1:-0}" -v k="${SLEEP_SCALE:-0.02}" 'BEGIN { printf "%.3f", d * k }')
+exec /usr/bin/sleep "${d}"
+STUB
+chmod +x "${STUBS}"/*
+
+# Processo falso (python): registra no ORDEM_LOG os sinais que recebe.
+# MODO=teimoso ignora o SIGINT. O caminho do WORK na linha de comando deixa o
+# limpar_processos achá-lo.
+cat > "${WORK}/falso.py" <<'PYEOF'
+import os, signal, sys, time
+nome, modo, ordem = sys.argv[1], sys.argv[2], sys.argv[3]
+def registrar(sig, frame):
+    with open(ordem, "a") as f:
+        f.write("%s %s\n" % (nome, signal.Signals(sig).name))
+    if not (modo == "teimoso" and sig == signal.SIGINT):
+        sys.exit(0)
+signal.signal(signal.SIGINT, registrar)
+signal.signal(signal.SIGTERM, registrar)
+open(ordem + ".pronto." + nome, "w").close()
+while True:
+    time.sleep(0.05)
+PYEOF
+# processo_falso NOME MODO: sobe e devolve o PID quando estiver pronto
+processo_falso() {
+    python3 "${WORK}/falso.py" "$1" "$2" "${ORDEM_LOG}" > /dev/null 2>&1 &
+    local pid=$! i
+    for i in $(seq 50); do [[ -f "${ORDEM_LOG}.pronto.$1" ]] && break; /usr/bin/sleep 0.05; done
+    echo "${pid}"
+}
+
+# Servidor do CARLA falso (CarlaUE4.sh): escreve no stdout/stderr, grava os
+# argumentos e abre a porta (-carla-rpc-port). FAKE_SERVIDOR=mudo: não abre a
+# porta; =morre: sai na hora.
+cat > "${WORK}/CarlaUE4_falso.sh" <<'SRV'
+#!/bin/bash
+echo "$*" > "$(dirname "$0")/iniciado.txt"
+echo "servidor falso: stdout"
+echo "servidor falso: stderr" >&2
+porta=""; for a in "$@"; do [[ "${a}" == -carla-rpc-port=* ]] && porta=${a#*=}; done
+case "${FAKE_SERVIDOR:-ok}" in
+    morre) exit 1 ;;
+    mudo)  exec -a "$(readlink -f "$0") (servidor falso mudo)" /usr/bin/sleep 30 ;;
+esac
+exec python3 -c 'import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8); time.sleep(30)' "${porta}" "$(readlink -f "$0")"
+SRV
+chmod +x "${WORK}/CarlaUE4_falso.sh"
+porta_livre() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+# roda_ncap SCRIPT_ORIGEM NOME_NO_SANDBOX TAG [VAR=valor ...]: roda uma cópia do
+# script em WORK/ncap_TAG/ncap/, com os stubs na frente do PATH
+roda_ncap() {
+    local src=$1 nome=$2 tag=$3; shift 3
+    local sb="${WORK}/ncap_${tag}"
+    sb_seguro "${sb}" || { echo "[aviso] sandbox inválido: ${sb}"; return 1; }
+    rm -rf "${sb}"; mkdir -p "${sb}/ncap" "${sb}/carla_falso"
+    cp ncap/lib_ambiente.sh "${sb}/ncap/"; cp "${src}" "${sb}/ncap/${nome}"
+    cp "${WORK}/CarlaUE4_falso.sh" "${sb}/carla_falso/CarlaUE4.sh"
+    : > "${sb}/sudo.log"; [[ -f "${sb}/proc_table.txt" ]] || : > "${sb}/proc_table.txt"
+    ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" PROC_TABLE="${PROC_TABLE:-${sb}/proc_table.txt}" \
+        CARLA_FOLDER_NAME=carla_falso CARLA_PORT="${CARLA_PORT_TESTE}" UP_NCAP_TIMEOUT=5 "$@" \
+        timeout 60 bash -c '
+            # proteção: os comandos perigosos têm que ser os stubs
+            for c in sudo ip pgrep sleep; do
+                [[ "$(command -v "${c}")" == "${STUBS_DIR}/${c}" ]] || { echo "stub ausente: ${c}"; exit 99; }
+            done
+            exec bash "ncap/'"${nome}"'"' < /dev/null > "${sb}/saida.txt" 2>&1 )
+    echo $? > "${sb}/rc"
+    cp "${sb}/saida.txt" "${EVID}/${tag}_terminal.txt"; echo "rc=$(cat "${sb}/rc")" >> "${EVID}/${tag}_terminal.txt"
+    cp "${sb}/sudo.log" "${EVID}/${tag}_sudo.txt"
+    [[ -f "${sb}/logs/carla_server.log" ]] && cp "${sb}/logs/carla_server.log" "${EVID}/${tag}_carla_server.log"
+    return 0
+}
+export STUBS_DIR="${STUBS}"
+sb_ncap() { echo "${WORK}/ncap_$1"; }
+rc_de() { cat "$(sb_ncap "$1")/rc"; }
+
+CARLA_PORT_TESTE=$(porta_livre)
+echo "porta do servidor falso: ${CARLA_PORT_TESTE}"
+
+# --- up_ncap ---
+chk_up_limpo() {
+    local sb; sb=$(sb_ncap "$1")
+    local esperado=$'sudo modprobe vcan\nsudo ip link add dev vcan0 type vcan\nsudo ip link set up vcan0\nsudo ip link add dev vcan2 type vcan\nsudo ip link set up vcan2'
+    [[ "$(rc_de "$1")" -eq 0 ]] \
+        && [[ "$(cat "${sb}/sudo.log")" == "${esperado}" ]] \
+        && grep -q -- "-RenderOffScreen -quality-level=Low -nosound -carla-rpc-port=${CARLA_PORT_TESTE}" "${sb}/carla_falso/iniciado.txt" \
+        && grep -q "servidor falso: stdout" "${sb}/logs/carla_server.log" \
+        && grep -q "servidor falso: stderr" "${sb}/logs/carla_server.log" \
+        && ! grep -q "servidor falso" "${sb}/saida.txt" \
+        && grep -q "python -m ncap.run" "${sb}/saida.txt"
+}
+roda_ncap ncap/up_ncap.sh up_ncap.sh up_limpo
+limpar_processos
+esperar "up_ncap no ambiente limpo: rc=$(rc_de up_limpo), só vcan0/vcan2 no sudo, servidor Low sem janela, terminal limpo" chk_up_limpo up_limpo
+esperar "up_ncap não mexe em vcan1, cangw, AVTP (setup.sh/netns/veth)" \
+    bash -c '! grep -Eq "vcan1|cangw|setup\.sh|netns|veth" "$1"' _ "$(sb_ncap up_limpo)/sudo.log"
+
+# chk_recusa TAG ITEM: rc 1, mensagem com o ITEM, nenhum sudo, nenhum servidor iniciado
+chk_recusa() {
+    local sb; sb=$(sb_ncap "$1")
+    [[ "$(rc_de "$1")" -eq 1 ]] \
+        && grep -q "ambiente completo (1_up_environment.sh) está no ar" "${sb}/saida.txt" \
+        && grep -qF -- "$2" "${sb}/saida.txt" \
+        && [[ ! -s "${sb}/sudo.log" ]] && [[ ! -f "${sb}/carla_falso/iniciado.txt" ]]
+}
+PYB=/home/usuario/miniconda3/envs/n4s_env/bin/python
+PRESERVE="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR"
+tabela_modulo() { # MÓDULO -> tabela com os 2 sudo + o python (PIDs impossíveis)
+    local t="${WORK}/tabela_$1.txt"
+    { echo "99999901 sudo ${PRESERVE} ${PYB} -u /proj/$1 --vcan vcan0"
+      echo "99999902 sudo ${PRESERVE} ${PYB} -u /proj/$1 --vcan vcan0"
+      echo "99999903 ${PYB} -u /proj/$1 --vcan vcan0"; } > "${t}"
+    echo "${t}"
+}
+TAB_RECEIVER="${WORK}/tabela_receiver.txt"
+echo "99999913 ${PYB} avtp_network/receiver.py -i veth-r -o logs/" > "${TAB_RECEIVER}"
+CONFLITOS=(
+    "vcan1|interface vcan1|FAKE_LINKS=vcan0 vcan1 vcan2"
+    "veth_s|interface veth-s|FAKE_LINKS=veth-s"
+    "netns|namespace de rede sender|FAKE_NETNS=sender receiver"
+    "cliente|CARLA_client_module.py (PID 99999903)|PROC_TABLE=$(tabela_modulo CARLA_client_module.py)"
+    "controles|vehicle_controls_module.py (PID 99999903)|PROC_TABLE=$(tabela_modulo vehicle_controls_module.py)"
+    "receiver|receiver.py (PID 99999913)|PROC_TABLE=${TAB_RECEIVER}"
+)
+for c in "${CONFLITOS[@]}"; do
+    IFS='|' read -r tag item var <<< "${c}"
+    roda_ncap ncap/up_ncap.sh up_ncap.sh "up_conflito_${tag}" "${var}"
+    esperar "up_ncap recusa com ${item} no ar (rc=$(rc_de "up_conflito_${tag}"), sem sudo, sem servidor)" \
+        chk_recusa "up_conflito_${tag}" "${item}"
+done
+limpar_processos
+# negativo: up_ncap sem a conferência sobe com o ambiente completo no ar
+mutante ncap/up_ncap.sh "${WORK}/up_sem_conferencia.sh" \
+    "if lista=\$(conflitos_ambiente_completo); then" "if false; then"
+roda_ncap "${WORK}/up_sem_conferencia.sh" up_ncap.sh up_mut_vcan1 "FAKE_LINKS=vcan0 vcan1 vcan2"
+roda_ncap "${WORK}/up_sem_conferencia.sh" up_ncap.sh up_mut_cliente "PROC_TABLE=$(tabela_modulo CARLA_client_module.py)"
+limpar_processos
+negativo "up_ncap recusa com vcan1 (mutante sem a conferência: rc=$(rc_de up_mut_vcan1))" chk_recusa up_mut_vcan1 "interface vcan1"
+negativo "up_ncap recusa com o cliente no ar (mutante sem a conferência: rc=$(rc_de up_mut_cliente))" \
+    chk_recusa up_mut_cliente "CARLA_client_module.py"
+
+chk_up_erro() { # TAG MENSAGEM: rc 1, mensagem e o fim do log do servidor
+    local sb; sb=$(sb_ncap "$1")
+    [[ "$(rc_de "$1")" -eq 1 ]] && grep -q "$2" "${sb}/saida.txt" \
+        && grep -q "últimas linhas de logs/carla_server.log" "${sb}/saida.txt" \
+        && grep -q "servidor falso: stderr" "${sb}/saida.txt"
+}
+roda_ncap ncap/up_ncap.sh up_ncap.sh up_mudo FAKE_SERVIDOR=mudo
+limpar_processos
+esperar "porta que nunca abre: rc=$(rc_de up_mudo), erro e fim do log" chk_up_erro up_mudo "não respondeu na porta"
+roda_ncap ncap/up_ncap.sh up_ncap.sh up_morre FAKE_SERVIDOR=morre
+esperar "servidor que cai ao subir: rc=$(rc_de up_morre), erro e fim do log" chk_up_erro up_morre "encerrou ao subir"
+
+# servidor já no ar: a tabela mostra um CarlaUE4 e a porta responde (um ouvinte à parte)
+ORDEM_LOG="${WORK}/ordem_ja.txt"; : > "${ORDEM_LOG}"
+python3 -c 'import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8); time.sleep(20)' "${CARLA_PORT_TESTE}" "${WORK}/ouvinte" &
+OUVINTE=$!
+for _ in $(seq 40); do timeout 1 bash -c "</dev/tcp/127.0.0.1/${CARLA_PORT_TESTE}" 2>/dev/null && break; /usr/bin/sleep 0.05; done
+echo "${OUVINTE} /proj/carla-0-9-15/CarlaUE4/Binaries/Linux/CarlaUE4-Linux-Shipping CarlaUE4 -RenderOffScreen" > "${WORK}/tabela_carla.txt"
+roda_ncap ncap/up_ncap.sh up_ncap.sh up_ja_no_ar PROC_TABLE="${WORK}/tabela_carla.txt"
+kill "${OUVINTE}" 2>/dev/null; wait "${OUVINTE}" 2>/dev/null
+chk_up_ja() { local sb; sb=$(sb_ncap "$1")
+    [[ "$(rc_de "$1")" -eq 0 ]] && grep -q "já está rodando (PID ${OUVINTE}): reaproveitado" "${sb}/saida.txt" \
+        && [[ ! -f "${sb}/carla_falso/iniciado.txt" ]]; }
+esperar "servidor já no ar: reaproveitado, nenhum outro iniciado (rc=$(rc_de up_ja_no_ar))" chk_up_ja up_ja_no_ar
+
+# --- down_ncap ---
+# prepara_down TAG MODO_RUN: processos falsos de verdade (ncap.run e CarlaUE4) e a tabela com os PIDs deles
+prepara_down() {
+    ORDEM_LOG="${WORK}/ordem_$1.txt"; : > "${ORDEM_LOG}"
+    local run carla bin
+    run=$(processo_falso ncap.run "$2"); carla=$(processo_falso carla normal); bin=$(processo_falso carla_bin normal)
+    { echo "${run} ${PYB} -m ncap.run --passos 1000 --realtime"
+      echo "${carla} /bin/sh ./carla-0-9-15/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound"
+      echo "${bin} /proj/carla-0-9-15/CarlaUE4/Binaries/Linux/CarlaUE4-Linux-Shipping CarlaUE4 -RenderOffScreen"
+    } > "${WORK}/tabela_down_$1.txt"
+    DOWN_PIDS="${run} ${carla} ${bin}"
+}
+vivos() { local p n=0; for p in $1; do kill -0 "${p}" 2>/dev/null && n=$((n + 1)); done; echo "${n}"; }
+chk_down_limpo() { # TAG: SIGINT no run antes do SIGTERM no CARLA; todos mortos; só vcan2/vcan0 apagados
+    local sb; sb=$(sb_ncap "$1")
+    local esperado=$'sudo ip link delete vcan2\nsudo ip link delete vcan0\nsudo modprobe -r vcan'
+    [[ "$(rc_de "$1")" -eq 0 ]] && [[ "$(head -1 "${WORK}/ordem_$1.txt")" == "ncap.run SIGINT" ]] \
+        && grep -qx "carla SIGTERM" "${WORK}/ordem_$1.txt" && grep -qx "carla_bin SIGTERM" "${WORK}/ordem_$1.txt" \
+        && [[ "$(vivos "$2")" -eq 0 ]] && [[ "$(cat "${sb}/sudo.log")" == "${esperado}" ]]
+}
+prepara_down down_limpo normal
+roda_ncap ncap/down_ncap.sh down_ncap.sh down_limpo PROC_TABLE="${WORK}/tabela_down_down_limpo.txt"
+cp "${WORK}/ordem_down_limpo.txt" "${EVID}/down_limpo_sinais.txt"
+esperar "down_ncap: SIGINT no ncap.run antes de encerrar o CARLA, vcan2/vcan0 apagados (rc=$(rc_de down_limpo); sinais: $(paste -sd, "${WORK}/ordem_down_limpo.txt"))" \
+    chk_down_limpo down_limpo "${DOWN_PIDS}"
+limpar_processos
+
+prepara_down down_teimoso teimoso
+roda_ncap ncap/down_ncap.sh down_ncap.sh down_teimoso PROC_TABLE="${WORK}/tabela_down_down_teimoso.txt"
+chk_down_teimoso() { grep -q "não saiu em 10 s; enviando SIGTERM" "$(sb_ncap down_teimoso)/saida.txt" \
+    && [[ "$(paste -sd, "${WORK}/ordem_down_teimoso.txt" | cut -d, -f1-2)" == "ncap.run SIGINT,ncap.run SIGTERM" ]] \
+    && [[ "$(vivos "${DOWN_PIDS}")" -eq 0 ]]; }
+esperar "run.py que ignora o SIGINT recebe SIGTERM depois de 10 s ($(paste -sd, "${WORK}/ordem_down_teimoso.txt"))" chk_down_teimoso
+limpar_processos
+
+chk_down_recusa() { # TAG: rc 1, ninguém recebeu sinal, nenhum sudo
+    local sb; sb=$(sb_ncap "$1")
+    [[ "$(rc_de "$1")" -eq 1 ]] && grep -q "Use ./2_down_environment.sh" "${sb}/saida.txt" \
+        && [[ ! -s "${WORK}/ordem_$1.txt" ]] && [[ "$(vivos "$2")" -eq 3 ]] && [[ ! -s "${sb}/sudo.log" ]]
+}
+prepara_down down_conflito normal
+roda_ncap ncap/down_ncap.sh down_ncap.sh down_conflito PROC_TABLE="${WORK}/tabela_down_down_conflito.txt" "FAKE_LINKS=vcan0 vcan1 vcan2"
+esperar "down_ncap recusa com o ambiente completo no ar (rc=$(rc_de down_conflito)), sem matar nada" \
+    chk_down_recusa down_conflito "${DOWN_PIDS}"
+limpar_processos
+mutante ncap/down_ncap.sh "${WORK}/down_sem_conferencia.sh" \
+    "if lista=\$(conflitos_ambiente_completo); then" "if false; then"
+prepara_down down_mut normal
+roda_ncap "${WORK}/down_sem_conferencia.sh" down_ncap.sh down_mut PROC_TABLE="${WORK}/tabela_down_down_mut.txt" "FAKE_LINKS=vcan0 vcan1 vcan2"
+negativo "down_ncap recusa com o ambiente completo (mutante sem a conferência: rc=$(rc_de down_mut))" \
+    chk_down_recusa down_mut "${DOWN_PIDS}"
+limpar_processos
+esperar "bash -n: up_ncap.sh, down_ncap.sh, lib_ambiente.sh" \
+    bash -c 'bash -n ncap/up_ncap.sh && bash -n ncap/down_ncap.sh && bash -n ncap/lib_ambiente.sh'
+
 echo; echo "== 6. com o servidor do CARLA (localhost:2000)"
 porta_aberta() { timeout 2 bash -c '</dev/tcp/127.0.0.1/2000' 2>/dev/null; }
 # estado_servidor: "síncrono passo renderização-desligada" (ou vazio se não responder)

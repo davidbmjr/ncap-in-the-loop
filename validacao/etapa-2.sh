@@ -425,8 +425,13 @@ c = carla.Client("localhost", 2000); c.set_timeout(10)
 w = c.get_world(); s = w.get_settings()
 print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode, w.get_map().name.split("/")[-1])' 2>/dev/null
 }
+# feat/gravacao-replay: um servidor COM janela (UP_NCAP_JANELA=1) não vale para validar
+# (o tick passa a medir a renderização): a seção do CARLA falha com a instrução e não roda.
+servidor_com_janela() { [[ "$("${PY}" -c 'from ncap import servidor as s; print(s.com_janela(s.estado()))' 2>/dev/null)" == True ]]; }
 if [[ "${SEM_CARLA:-0}" == 1 ]]; then
     pulado "SEM_CARLA=1: a seção do CARLA não rodou (não vale como validação)"
+elif servidor_com_janela; then
+    falha "servidor do CARLA COM janela (sem -RenderOffScreen): as validações exigem o servidor sem janela; a seção do CARLA não rodou. Suba sem janela: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
 elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
     pgrep -af CarlaUE4-Linux-Shipping | grep -v pgrep > "${EVID}/servidor.txt"
     echo "servidor: $(cat "${EVID}/servidor.txt")"

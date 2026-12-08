@@ -183,9 +183,9 @@ mutante ncap/run.py "${WORK}/run_envio_depois.py" \
     "            if ponte:
                 ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
             t0 = relogio()
-            world.tick()
+            frame = world.tick()
 " "            t0 = relogio()
-            world.tick()
+            frame = world.tick()
             if ponte:
                 ponte.enviar()
 "
@@ -202,6 +202,27 @@ mutante ncap/run.py "${WORK}/run_sem_ponte_padrao.py" \
     '        r = executar(client, op, bus=barramentos.get("veiculo"))' '        r = executar(client, op)'
 negativo_pytest "ponte ligada por padrão no vcan0 (mutante: main sem o barramento)" run_sem_ponte \
     test_main_publica_no_vcan0_por_padrao tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_ponte_padrao.py"
+# revisão da Etapa 2: colisão reprova, reta suficiente, limite de velocidade no "andando"
+mutante ncap/run.py "${WORK}/run_ignora_colisao.py" \
+    '        sensor.listen(lambda e: colisoes.append((e.frame, e.other_actor.type_id)))' \
+    '        sensor.listen(lambda e: None)'
+negativo_pytest "colisão reprova a execução (mutante: ignora a colisão)" run_ignora_colisao \
+    "test_colisao_reprova_a_execucao test_main_colisao_sai_com_6_e_grava_o_json" \
+    tests/test_ncap_run.py RUN_PATH="${WORK}/run_ignora_colisao.py"
+mutante ncap/run.py "${WORK}/run_sem_reta.py" \
+    '    if desvio > config.RETA_DESVIO_MAX_GRAUS:' '    if False:'
+negativo_pytest "reta suficiente para o andando inteiro (mutante: não confere)" run_sem_reta \
+    "test_reta_insuficiente_recusa_antes_de_criar_o_ego test_reta_insuficiente_vale_tambem_com_spawn_explicito test_main_reta_insuficiente_sai_com_5" \
+    tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_reta.py"
+mutante ncap/run.py "${WORK}/run_sem_limite.py" \
+    '            if limite is not None:     # limite de velocidade' '            if False:     # limite de velocidade'
+negativo_pytest "limite de velocidade no andando (mutante: acelerador constante)" run_sem_limite \
+    test_andando_limita_a_velocidade tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_limite.py"
+mutante ncap/medir_desempenho.py "${WORK}/medir_ignora_colisao.py" \
+    '    return run.COLISAO if rel.get("colisoes") else run.OK' '    return run.OK'
+negativo_pytest "medir_desempenho: colisão reprova (mutante: código 0 com colisão)" medir_ignora_colisao \
+    test_colisao_aparece_no_resumo_e_reprova tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_ignora_colisao.py"
+esperar "piloto provisório (limite de velocidade; a Etapa 3 troca pelo PI)" pytest_com tests/test_ncap_piloto.py piloto
 chk_help() { "${PY}" -m ncap.run --help > "${EVID}/run_help.txt" 2>&1 && grep -q -- "--sem-ponte" "${EVID}/run_help.txt" \
     && grep -q -- "--bus {vcan,valuecan}" "${EVID}/run_help.txt"; }
 esperar "--help lista --sem-ponte e --bus" chk_help
@@ -238,7 +259,7 @@ mutante ncap/medir_desempenho.py "${WORK}/medir_so_p99.py" \
     '    return {"execucoes": por_execucao, "ok": all(a["ok"] for a in por_execucao.values())}' \
     '    return {"execucoes": por_execucao, "ok": all(a["itens"]["p99"]["ok"] for a in por_execucao.values())}'
 negativo_pytest "o medir_desempenho reprova o laço pelos picos (mutante: só o p99)" medir_so_p99 \
-    "test_laco_com_pico_acima_de_2_passos_nao_cabe test_laco_reprova_mesmo_com_p99_baixo_se_os_picos_passam_do_passo test_laco_overruns_no_tempo_real_reprovam" \
+    "test_laco_com_pico_acima_de_2_passos_nao_cabe test_laco_reprova_mesmo_com_p99_baixo_se_os_picos_passam_do_passo test_laco_overruns_no_tempo_real_reprovam test_laco_que_nao_cabe_tem_prioridade_no_codigo_de_saida" \
     tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_so_p99.py"
 mutante ncap/config.py "${WORK}/config_sem_proposta_laco.py" \
     "# PROPOSTA (plano da Etapa 2, D1): p99 < 7 ms" "# (plano da Etapa 2, D1): p99 < 7 ms"
@@ -246,7 +267,7 @@ negativo_pytest "CRITERIO_LACO marcado como PROPOSTA (mutante: sem a marca)" con
     test_escolhas_nossas_estao_marcadas_como_proposta \
     tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta_laco.py"
 
-echo; echo "== 6. up_ncap.sh sobe o servidor já no Town04 (sandbox com stubs)"
+echo; echo "== 6. up_ncap.sh sobe o servidor já no Town04 (Engine.ini no HOME do servidor; sandbox com stubs)"
 STUBS="${WORK}/bin"; mkdir -p "${STUBS}"
 cat > "${STUBS}/sudo" <<'STUB'
 #!/bin/bash
@@ -282,15 +303,30 @@ d=$(LC_ALL=C awk -v d="${1:-0}" -v k="${SLEEP_SCALE:-0.02}" 'BEGIN { printf "%.3
 exec /usr/bin/sleep "${d}"
 STUB
 chmod +x "${STUBS}"/*
+# Servidor falso que imita o build Shipping: ignora o mapa da linha de comando e
+# carrega o GameDefaultMap do Engine.ini do SEU HOME (sem ele: Town10HD_Opt).
 cat > "${WORK}/CarlaUE4_falso.sh" <<'SRV'
 #!/bin/bash
-echo "$*" > "$(dirname "$0")/iniciado.txt"
+d="$(dirname "$0")"
+echo "$*" > "${d}/iniciado.txt"
+echo "${HOME}" > "${d}/home_servidor.txt"
+ini="${HOME}/.config/Epic/CarlaUE4/Saved/Config/LinuxNoEditor/Engine.ini"
+mapa=""
+[[ -z "${FAKE_IGNORA_INI:-}" ]] && mapa=$(sed -n 's|^GameDefaultMap=/Game/Carla/Maps/\([^.]*\)\..*|\1|p' "${ini}" 2>/dev/null)
+echo "${mapa:-Town10HD_Opt}" > "${d}/mapa.txt"
 porta=""; for a in "$@"; do [[ "${a}" == -carla-rpc-port=* ]] && porta=${a#*=}; done
 exec python3 -c 'import socket, sys, time
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8); time.sleep(30)' "${porta}" "$(readlink -f "$0")"
 SRV
 chmod +x "${WORK}/CarlaUE4_falso.sh"
+# conferência falsa: o mapa que o servidor falso "carregou"; registra o HOME que recebeu
+cat > "${WORK}/mapa_servidor_falso.py" <<'PYEOF'
+import os
+d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "carla_falso")
+open(os.path.join(d, "home_conferencia.txt"), "w").write(os.environ.get("HOME", ""))
+print(open(os.path.join(d, "mapa.txt")).read().strip())
+PYEOF
 porta_livre() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 export STUBS_DIR="${STUBS}"
 roda_ncap() {   # roda_ncap SCRIPT TAG [VAR=valor ...]
@@ -300,6 +336,7 @@ roda_ncap() {   # roda_ncap SCRIPT TAG [VAR=valor ...]
     rm -rf "${sb}"; mkdir -p "${sb}/ncap" "${sb}/carla_falso"
     cp ncap/lib_ambiente.sh "${sb}/ncap/lib_ambiente.sh"; cp "${src}" "${sb}/ncap/up_ncap.sh"
     cp "${WORK}/CarlaUE4_falso.sh" "${sb}/carla_falso/CarlaUE4.sh"
+    cp "${WORK}/mapa_servidor_falso.py" "${sb}/ncap/mapa_servidor.py"
     : > "${sb}/sudo.log"; : > "${sb}/proc_table.txt"
     ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" PROC_TABLE="${PROC_TABLE:-${sb}/proc_table.txt}" \
         CARLA_FOLDER_NAME=carla_falso CARLA_PORT="${CARLA_PORT_TESTE}" UP_NCAP_TIMEOUT=5 "$@" \
@@ -317,21 +354,46 @@ roda_ncap() {   # roda_ncap SCRIPT TAG [VAR=valor ...]
 sb_ncap() { echo "${WORK}/ncap_$1"; }
 rc_de() { cat "$(sb_ncap "$1")/rc"; }
 CARLA_PORT_TESTE=$(porta_livre)
-# chk_mapa TAG MAPA: o 1º argumento do CarlaUE4.sh é o mapa, antes das opções da Etapa 1
+# chk_mapa TAG MAPA: Engine.ini gerado com o MAPA no HOME só do servidor; o servidor
+# (falso, como o Shipping) subiu nele; a conferência rodou com o HOME de verdade
 chk_mapa() {
     local sb; sb=$(sb_ncap "$1")
+    local ini="${sb}/.carla_home/.config/Epic/CarlaUE4/Saved/Config/LinuxNoEditor/Engine.ini"
     [[ "$(rc_de "$1")" -eq 0 ]] \
-        && [[ "$(cat "${sb}/carla_falso/iniciado.txt")" == "/Game/Carla/Maps/$2 -RenderOffScreen -quality-level=Low -nosound -carla-rpc-port=${CARLA_PORT_TESTE}" ]] \
-        && grep -q "Subindo o servidor do CARLA ($2," "${sb}/saida.txt"
+        && grep -qx "GameDefaultMap=/Game/Carla/Maps/$2.$2" "${ini}" \
+        && grep -qx "ServerDefaultMap=/Game/Carla/Maps/$2.$2" "${ini}" \
+        && [[ "$(cat "${sb}/carla_falso/home_servidor.txt")" == "${sb}/.carla_home" ]] \
+        && [[ "$(cat "${sb}/carla_falso/home_conferencia.txt")" == "${HOME}" ]] \
+        && [[ "$(cat "${sb}/carla_falso/iniciado.txt")" == "-RenderOffScreen -quality-level=Low -nosound -carla-rpc-port=${CARLA_PORT_TESTE}" ]] \
+        && grep -q "Subindo o servidor do CARLA ($2," "${sb}/saida.txt" \
+        && grep -q "Mapa conferido: $2." "${sb}/saida.txt"
 }
 roda_ncap ncap/up_ncap.sh up_town04 "FAKE_LINKS=vcan0 vcan2"
-esperar "up_ncap sobe no Town04: argumentos '$(cat "${EVID}/up_town04_argumentos.txt" 2>/dev/null)'" chk_mapa up_town04 Town04
+esperar "up_ncap sobe no Town04: Engine.ini no HOME só do servidor, mapa conferido" chk_mapa up_town04 Town04
+cp "$(sb_ncap up_town04)/.carla_home/.config/Epic/CarlaUE4/Saved/Config/LinuxNoEditor/Engine.ini" "${EVID}/up_town04_Engine.ini" 2>/dev/null
 roda_ncap ncap/up_ncap.sh up_town05 "FAKE_LINKS=vcan0 vcan2" UP_NCAP_MAPA=Town05
-esperar "UP_NCAP_MAPA=Town05 troca o mapa" chk_mapa up_town05 Town05
-mutante ncap/up_ncap.sh "${WORK}/up_sem_mapa.sh" \
-    '"./${CARLA_FOLDER_NAME}/CarlaUE4.sh" "/Game/Carla/Maps/${UP_NCAP_MAPA}" \' '"./${CARLA_FOLDER_NAME}/CarlaUE4.sh" \'
-roda_ncap "${WORK}/up_sem_mapa.sh" up_mut_sem_mapa "FAKE_LINKS=vcan0 vcan2"
-negativo "up_ncap passa o mapa (mutante: sem o argumento)" chk_mapa up_mut_sem_mapa Town04
+esperar "UP_NCAP_MAPA=Town05: Engine.ini com o Town05" chk_mapa up_town05 Town05
+mutante ncap/up_ncap.sh "${WORK}/up_sem_home.sh" \
+    '( cd "${REPO}" && HOME="${UP_NCAP_HOME}" exec' '( cd "${REPO}" && exec'
+roda_ncap "${WORK}/up_sem_home.sh" up_mut_sem_home "FAKE_LINKS=vcan0 vcan2"
+negativo "o servidor recebe o HOME com o Engine.ini (mutante: sem o HOME)" chk_mapa up_mut_sem_home Town04
+# servidor que sobe no mapa errado (FAKE_IGNORA_INI: o Engine.ini não pegou): o up_ncap recusa
+chk_mapa_errado() { local sb; sb=$(sb_ncap "$1")
+    [[ "$(rc_de "$1")" -eq 1 ]] && grep -q "ERRO: o servidor subiu no mapa 'Town10HD_Opt', e não no Town04" "${sb}/saida.txt"; }
+roda_ncap ncap/up_ncap.sh up_mapa_errado "FAKE_LINKS=vcan0 vcan2" FAKE_IGNORA_INI=1
+esperar "servidor no mapa errado: up_ncap sai com erro (rc=$(rc_de up_mapa_errado))" chk_mapa_errado up_mapa_errado
+mutante ncap/up_ncap.sh "${WORK}/up_sem_conferencia_mapa.sh" \
+    'if [[ -n "${SERVIDOR_PID}" ]]; then
+    mapa=' 'if false; then
+    mapa='
+roda_ncap "${WORK}/up_sem_conferencia_mapa.sh" up_mut_sem_conferencia "FAKE_LINKS=vcan0 vcan2" FAKE_IGNORA_INI=1
+negativo "up_ncap confere o mapa depois de subir (mutante: sem a conferência)" chk_mapa_errado up_mut_sem_conferencia
+# sem o n4s_env ativo: para antes de qualquer sudo e de subir o servidor
+chk_sem_conda() { local sb; sb=$(sb_ncap "$1")
+    [[ "$(rc_de "$1")" -eq 1 ]] && grep -q "ERRO: o ambiente conda 'n4s_env' não está ativo" "${sb}/saida.txt" \
+        && [[ ! -s "${sb}/sudo.log" ]] && [[ ! -f "${sb}/carla_falso/iniciado.txt" ]]; }
+roda_ncap ncap/up_ncap.sh up_sem_conda CONDA_DEFAULT_ENV=base
+esperar "sem o n4s_env ativo: ERRO antes do sudo e do servidor" chk_sem_conda up_sem_conda
 # servidor já no ar: reaproveitado, com o aviso do mapa não conferido
 python3 -c 'import socket, sys, time
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

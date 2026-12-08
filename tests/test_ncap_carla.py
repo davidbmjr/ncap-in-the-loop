@@ -60,6 +60,7 @@ def test_execucao_curta_e_servidor_restaurado(carla_cliente, tmp_path, cenario, 
         assert r["tempo_real"] is not None
     if cenario == "andando":
         assert r["ego"]["distancia_m"] > 0.05, "o ego não andou"
+    assert r["colisoes"]["n"] == 0 and r["veredito"] == "ok", r["colisoes"]
     depois, herois = estado(carla_cliente)
     assert depois == antes, "configurações não restauradas: antes %s, depois %s" % (antes, depois)
     assert herois == herois_antes == 0
@@ -141,7 +142,8 @@ def test_velocidade_no_can_bate_com_get_velocity_e_quadros_por_passo(carla_clien
         esperado[j] = float(np.dot([v.x, v.y, v.z], [f.x, f.y, f.z])) * 3.6
 
     antes, _ = estado(carla_cliente)
-    r, escuta = executar_com_ponte(["--cenario", "andando", "--passos", str(passos)], ao_passo)
+    r, escuta = executar_com_ponte(["--cenario", "andando", "--passos", str(passos),
+                                     "--velocidade-max", "0"], ao_passo)   # ROADMAP: acelerador CONSTANTE
     assert estado(carla_cliente) == (antes, 0), "servidor não restaurado"
 
     quadros = escuta.por_id(0x110)
@@ -178,7 +180,7 @@ def test_virando_a_esquerda_sinais_iso(carla_cliente):
             # esterço suave: com -0,3 o ego sai da pista e bate em ~4 s
             ego.apply_control(carla.VehicleControl(throttle=0.5, steer=-0.05, brake=0.0))
 
-    r, escuta = executar_com_ponte(["--cenario", "andando", "--passos", "400"], ao_passo)
+    r, escuta = executar_com_ponte(["--cenario", "andando", "--passos", "400", "--velocidade-max", "0"], ao_passo)
     ultimos = lambda fid: [db.decode_message(fid, q.data) for q in escuta.por_id(fid)[-50:]]   # noqa: E731
     assert all(d["VehicleSpeed"] > 10.0 for d in ultimos(0x110)), "o ego parou (bateu?)"
     assert all(d["YawRate"] > 1.0 for d in ultimos(0x120))

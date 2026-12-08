@@ -45,6 +45,14 @@ ACELERADOR_ANDANDO = 0.5      # PROPOSTA: acelerador constante do cenário "anda
 SPAWN_INDICE = None
 RETA_DISTANCIA_M = 200.0      # PROPOSTA: trecho à frente que tem que ser reto
 RETA_PASSO_M = 5.0            # PROPOSTA: espaçamento dos waypoints nessa busca
+# Etapa 2 (revisão): o "andando" de 5000 passos a 0,5 de acelerador chegava a 64 km/h,
+# saía da reta (~440 m) e batia no guard-rail. Agora ele tem um limite de velocidade
+# (ncap/piloto.py; a Etapa 3 troca pelo piloto PI) e a reta exigida no spawn cobre a
+# execução inteira: max(RETA_DISTANCIA_M, v_max x passos x passo + RETA_MARGEM_M).
+VELOCIDADE_ANDANDO_KMH = 30.0  # PROPOSTA: limite do "andando" (0 = sem limite, acelerador constante)
+PILOTO_KP = 0.1               # PROPOSTA: ganho do limitador, em acelerador por km/h de erro
+RETA_MARGEM_M = 30.0          # PROPOSTA: reta além da distância máxima da execução
+RETA_DESVIO_MAX_GRAUS = 1.0   # PROPOSTA: desvio de guinada máximo para a reta valer
 
 # --- Barramentos (--bus) -------------------------------------------------------------
 # CLAUDE.md: vcan0 = veículo, vcan2 = radar ARS408 emulado; na ValueCAN 4-2,

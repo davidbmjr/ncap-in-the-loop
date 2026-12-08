@@ -8,7 +8,10 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
      modo síncrono (outro cliente avançando, ou sessão anterior travada);
   2. carrega o mapa (Town04) se for outro; o mapa NÃO volta ao anterior no fim;
   3. liga o modo síncrono com o passo do config.py e no_rendering_mode=True;
-  4. cria só o ego (role_name "hero"), parado ou com acelerador constante;
+  4. cria só o ego (role_name "hero"), parado ou andando com limite de velocidade
+     (ncap/piloto.py; --velocidade-max 0 = acelerador constante), e um sensor de
+     colisão nele; recusa (código 5) se o mapa não tem reta para a execução inteira;
+     colisão reprova a execução (código 6);
   5. roda N passos e mede cada tick e o laço inteiro; com --realtime, espera o
      prazo de cada passo no relógio e conta os atrasos (overruns);
      a ponte (ncap/ponte.py, Etapa 2; desligada com --sem-ponte) publica o estado
@@ -19,7 +22,8 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
      configurações originais, com os sinais ignorados durante a limpeza.
 
 Códigos de saída: 0 ok; 1 erro; 2 --bus não implementado; 3 servidor já
-síncrono; 4 barramento CAN indisponível; 130 interrompido (depois da limpeza).
+síncrono; 4 barramento CAN indisponível; 5 reta insuficiente para o "andando";
+6 colisão (execução reprovada; o JSON é gravado); 130 interrompido (depois da limpeza).
 """
 import argparse
 import datetime
@@ -31,16 +35,34 @@ import time
 
 import carla
 
-from ncap import barramento, config, estatisticas, estabilizacao, maquina, reta
+from ncap import barramento, config, estatisticas, estabilizacao, maquina, piloto, reta
 from ncap.ponte import Ponte
 from ncap import servidor as servidor_local
 from ncap.tempo_real import RelogioTempoReal
 
 OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
+RETA_INSUFICIENTE, COLISAO = 5, 6
 
 
 class ServidorSincrono(RuntimeError):
     """O servidor já está em modo síncrono antes de começarmos."""
+
+
+class RetaInsuficiente(RuntimeError):
+    """O mapa não tem reta para o "andando" inteiro: ele sairia da pista e bateria."""
+
+
+def limite_kmh(op):
+    """Limite de velocidade do ego (km/h) ou None (parado, ou --velocidade-max 0)."""
+    return op.velocidade_max if op.cenario == "andando" and op.velocidade_max > 0 else None
+
+
+def reta_exigida_m(op):
+    """Reta à frente do spawn: a distância máxima da execução (limite x tempo) + margem."""
+    v = limite_kmh(op)
+    if v is None:
+        return config.RETA_DISTANCIA_M
+    return max(config.RETA_DISTANCIA_M, v / 3.6 * op.passos * op.passo + config.RETA_MARGEM_M)
 
 
 def _sigterm_handler(signum, frame):
@@ -58,13 +80,21 @@ def criar_ego(world, op, log):
     bp = world.get_blueprint_library().find(op.blueprint)
     bp.set_attribute("role_name", config.EGO_ROLE_NAME)
     pontos = mapa.get_spawn_points()
+    distancia = reta_exigida_m(op)
+    waypoint_de = lambda p: mapa.get_waypoint(p.location)   # noqa: E731
     if op.spawn is None:
-        indice, desvios = reta.escolher_ponto_reto(
-            pontos, lambda p: mapa.get_waypoint(p.location), config.RETA_DISTANCIA_M, config.RETA_PASSO_M)
-        log("spawn automático: ponto %d (desvio de guinada %.2f° em %.0f m)"
-            % (indice, desvios[indice], config.RETA_DISTANCIA_M))
+        indice, desvios = reta.escolher_ponto_reto(pontos, waypoint_de, distancia, config.RETA_PASSO_M)
+        desvio = desvios[indice]
+        log("spawn automático: ponto %d (desvio de guinada %.2f° em %.0f m)" % (indice, desvio, distancia))
     else:
         indice = op.spawn
+        desvio = reta.desvio_max(waypoint_de(pontos[indice]), distancia, config.RETA_PASSO_M)
+    if desvio > config.RETA_DESVIO_MAX_GRAUS:
+        raise RetaInsuficiente(
+            "o cenário %s com %d passos (limite %s) precisa de %.0f m de reta, e a melhor do mapa "
+            "(ponto %d) desvia %.2f° (máx %.1f°): o ego sairia da pista. Reduza --passos ou "
+            "--velocidade-max." % (op.cenario, op.passos, "%.0f km/h" % limite_kmh(op) if limite_kmh(op)
+                                   else "nenhum", distancia, indice, desvio, config.RETA_DESVIO_MAX_GRAUS))
     ego = world.try_spawn_actor(bp, pontos[indice])
     if ego is None:
         raise RuntimeError("não foi possível criar o ego no ponto %d (ocupado?)" % indice)
@@ -83,6 +113,8 @@ def limpar(world, original, atores, configurou, log):
     try:
         for ator in reversed(atores):
             try:
+                if getattr(ator, "is_listening", False):
+                    ator.stop()        # sensor: para de ouvir antes de destruir
                 ator.destroy()
             except Exception as erro:  # noqa: BLE001
                 log("ERRO ao destruir o ator %s: %s" % (getattr(ator, "id", "?"), erro))
@@ -129,6 +161,12 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
 
         ego, indice = criar_ego(world, op, log)
         atores.append(ego)
+        # colisão em qualquer execução reprova (o "andando" antigo terminava no guard-rail)
+        colisoes = []
+        sensor = world.spawn_actor(world.get_blueprint_library().find("sensor.other.collision"),
+                                   carla.Transform(), attach_to=ego)
+        atores.append(sensor)
+        sensor.listen(lambda e: colisoes.append((e.frame, e.other_actor.type_id)))
         world.tick()           # o ego passa a existir na simulação
         estab = None
         if carregou:
@@ -142,8 +180,11 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         if bus is not None and not op.sem_ponte:
             ponte = Ponte(bus, op.passo, relogio=relogio)
             ponte.preparar(ego)
+        limite = limite_kmh(op)
+        acel = None
         if op.cenario == "andando":
-            ego.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
+            acel = piloto.acelerador(_kmh(ego), limite or 0.0, op.acelerador, config.PILOTO_KP)
+            ego.apply_control(carla.VehicleControl(throttle=acel, steer=0.0, brake=0.0))
         inicio = ego.get_location()
         if ponte:
             ponte.atualizar(ego)       # quadros da 1ª transmissão: o estado de agora
@@ -157,15 +198,23 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         rt = RelogioTempoReal(op.passo, relogio=relogio, dormir=dormir) if op.realtime else None
         if rt:
             rt.iniciar()
+        frame0 = None
         for i in range(op.passos):
             inicio_laco = relogio()
             if ponte:
                 ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
             t0 = relogio()
-            world.tick()
+            frame = world.tick()
             tempos.append(relogio() - t0)
+            if i == 0:
+                frame0 = frame
             if ponte:
                 ponte.atualizar(ego)
+            if limite is not None:     # limite de velocidade (a Etapa 3 troca pelo piloto PI)
+                novo = piloto.acelerador(_kmh(ego), limite, op.acelerador, config.PILOTO_KP)
+                if novo != acel:       # só manda quando muda
+                    acel = novo
+                    ego.apply_control(carla.VehicleControl(throttle=acel, steer=0.0, brake=0.0))
             lacos.append(relogio() - inicio_laco)
             if ao_passo:
                 ao_passo(i + 1, ego)
@@ -178,9 +227,28 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
                       math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio), lacos, ponte)
         r["mapa_carregado"] = carregou
         r["estabilizacao_mapa"] = estab
+        r["ego"]["velocidade_max_kmh"] = limite
+        r["ego"]["reta_exigida_m"] = reta_exigida_m(op)
+        r["colisoes"] = resumo_colisoes(list(colisoes), frame0)
+        r["veredito"] = ("REPROVADA: colisão (%d eventos)" % r["colisoes"]["n"]) if r["colisoes"]["n"] else "ok"
         return r
     finally:
         limpar(world, original, atores, configurou, log)
+
+
+def _kmh(ego):
+    v = ego.get_velocity()
+    return 3.6 * math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2)
+
+
+def resumo_colisoes(eventos, frame0):
+    """eventos: [(frame, type_id do outro ator)]; passo = frame - frame do 1º passo medido."""
+    if not eventos:
+        return {"n": 0, "primeira": None, "outros": []}
+    frame, outro = eventos[0]
+    passo = frame - frame0 if isinstance(frame, int) and isinstance(frame0, int) else None
+    return {"n": len(eventos), "primeira": {"passo": passo, "frame": frame, "outro": outro},
+            "outros": sorted({o for _, o in eventos})}
 
 
 def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distancia, lacos=None, ponte=None):
@@ -246,6 +314,10 @@ def descrever(r):
         p = r["ponte"]
         linha += " | ponte: %d transmissões, %d erros de envio, saturações %s" % (
             p["transmissoes"], p["erros_envio"], p["saturacoes"] or "nenhuma")
+    c = r.get("colisoes")
+    if c and c["n"]:
+        linha += " | COLISÃO: %d eventos (1º no passo %s, com %s): execução REPROVADA" % (
+            c["n"], c["primeira"]["passo"], c["primeira"]["outro"])
     if r["tempo_real"]:
         linha += " | overruns %d (%d após o aquecimento), atraso máx %.2f ms" % (
             r["tempo_real"]["overruns"], r["tempo_real"]["overruns_apos_aquecimento"],
@@ -269,7 +341,10 @@ def argumentos(argv=None):
     p.add_argument("--host", default=config.HOST)
     p.add_argument("--porta", type=int, default=config.PORTA)
     p.add_argument("--blueprint", default=config.EGO_BLUEPRINT)
-    p.add_argument("--acelerador", type=float, default=config.ACELERADOR_ANDANDO)
+    p.add_argument("--acelerador", type=float, default=config.ACELERADOR_ANDANDO,
+                   help="acelerador máximo do cenário andando")
+    p.add_argument("--velocidade-max", type=float, default=config.VELOCIDADE_ANDANDO_KMH,
+                   help="limite de velocidade do andando em km/h (0 = sem limite, acelerador constante)")
     p.add_argument("--spawn", type=int, default=config.SPAWN_INDICE,
                    help="índice do ponto de spawn (padrão: o da estrada mais reta)")
     p.add_argument("--json", help="grava o relatório neste arquivo")
@@ -301,6 +376,9 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
     except ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return SERVIDOR_SINCRONO
+    except RetaInsuficiente as erro:
+        print("ERRO: %s" % erro, file=sys.stderr)
+        return RETA_INSUFICIENTE
     except KeyboardInterrupt:
         print("interrompido; servidor restaurado.", file=sys.stderr)
         return INTERROMPIDO
@@ -314,7 +392,7 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
         with open(op.json, "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=1)
         print("relatório: %s" % op.json)
-    return OK
+    return COLISAO if r.get("colisoes", {}).get("n") else OK
 
 
 if __name__ == "__main__":

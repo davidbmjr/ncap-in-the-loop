@@ -16,7 +16,9 @@ O estado de energia da máquina (tomada/bateria, governor, EPP, perfil) é lido
 no início e no fim; se mudou no meio, o resumo avisa.
 
 Códigos de saída: 0 passo escolhido e critério do laço cumprido; 5 nenhum passo
-cabe ou o laço não cabe (parar e decidir); os demais como no ncap/run.py.
+cabe ou o laço não cabe (parar e decidir); 6 alguma execução teve colisão
+(reprovada); 1 erro (inclusive reta insuficiente no "andando"); os demais como
+no ncap/run.py.
 """
 import argparse
 import datetime
@@ -114,6 +116,25 @@ def custo_da_ponte(resultados):
     return linhas
 
 
+def colisoes(resultados):
+    """{execução: resumo das colisões} só das execuções que bateram (cada uma está reprovada)."""
+    return {nome_execucao(r): r["colisoes"] for r in resultados if (r.get("colisoes") or {}).get("n")}
+
+
+def texto_colisoes(por_execucao):
+    if not por_execucao:
+        return ["colisões: nenhuma"]
+    return ["COLISÃO: %s (%d eventos, 1º no passo %s com %s): execução REPROVADA" % (
+        nome, c["n"], c["primeira"]["passo"], c["primeira"]["outro"]) for nome, c in por_execucao.items()]
+
+
+def codigo_saida(rel):
+    """0 ok; 5 (NENHUM_PASSO) passo ou laço não cabem; 6 (run.COLISAO) alguma execução bateu."""
+    if rel["decisao"]["passo_escolhido_s"] is None or not rel["criterio_laco"]["ok"]:
+        return NENHUM_PASSO
+    return run.COLISAO if rel.get("colisoes") else run.OK
+
+
 def criterio_laco(resultados, criterio=None):
     """Critério do laço em cada execução; ok só se todas passarem."""
     por_execucao = {nome_execucao(r): estatisticas.avaliar_laco(r, criterio) for r in resultados}
@@ -184,6 +205,8 @@ def texto_resumo(rel):
                       % (d["passo_escolhido_s"] * 1000, d["p99_pior_ms"], d["media_pior_ms"]))
     if rel.get("criterio_laco"):
         linhas += texto_criterio(rel)
+    if "colisoes" in rel:
+        linhas += [""] + texto_colisoes(rel["colisoes"])
     return "\n".join(linhas) + "\n"
 
 
@@ -276,6 +299,7 @@ def main(argv=None):
         "decisao": dict(decisao, passo_medido_s=medicoes[-1]["passo_s"]),
         "criterio_laco_limites": dict(config.CRITERIO_LACO),
         "criterio_laco": criterio_laco(medicoes[-1]["resultados"]),
+        "colisoes": colisoes([r for m in medicoes for r in m["resultados"]]),
     }
     with open(os.path.join(op.saida, "relatorio.json"), "w", encoding="utf-8") as f:
         json.dump(rel, f, ensure_ascii=False, indent=1)
@@ -285,8 +309,7 @@ def main(argv=None):
     print()
     print(texto, end="")
     print("relatório: %s/relatorio.json e resumo.txt" % op.saida)
-    cabe = decisao["passo_escolhido_s"] is not None and rel["criterio_laco"]["ok"]
-    return run.OK if cabe else NENHUM_PASSO
+    return codigo_saida(rel)
 
 
 if __name__ == "__main__":

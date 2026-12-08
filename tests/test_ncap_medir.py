@@ -161,6 +161,30 @@ def test_resumo_mostra_as_saturacoes_de_todas_as_execucoes():
     assert sat == {"parado_livre_10ms": "0", "andando_livre_10ms": "LatAccel:2,LongAccel:4"}
 
 
+def test_colisao_aparece_no_resumo_e_reprova():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8])
+    for r in m["resultados"]:
+        r["colisoes"] = {"n": 0, "primeira": None, "outros": []}
+    rel = relatorio_laco(m)
+    rel["colisoes"] = medir.colisoes(m["resultados"])
+    assert "colisões: nenhuma" in medir.texto_resumo(rel)
+    assert medir.codigo_saida(rel) == 0
+    m["resultados"][1]["colisoes"] = {"n": 925, "primeira": {"passo": 3788, "frame": 1, "outro": "static.guardrail"},
+                                      "outros": ["static.guardrail"]}
+    rel["colisoes"] = medir.colisoes(m["resultados"])
+    texto = medir.texto_resumo(rel)
+    assert "COLISÃO: andando_livre_10ms (925 eventos, 1º no passo 3788 com static.guardrail): execução REPROVADA" in texto
+    assert medir.codigo_saida(rel) == medir.run.COLISAO
+
+
+def test_laco_que_nao_cabe_tem_prioridade_no_codigo_de_saida():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8], maximos=(4.0, 21.0, 4.0, 4.0))
+    m["resultados"][1]["colisoes"] = {"n": 1, "primeira": {"passo": 1, "frame": 1, "outro": "x"}, "outros": ["x"]}
+    rel = relatorio_laco(m)
+    rel["colisoes"] = medir.colisoes(m["resultados"])
+    assert medir.codigo_saida(rel) == medir.NENHUM_PASSO
+
+
 def test_laco_com_pico_acima_de_2_passos_nao_cabe():
     m = medicao_laco([1.5, 1.6, 1.7, 1.8], maximos=(4.0, 21.0, 4.0, 4.0))
     rel = relatorio_laco(m)

@@ -2,6 +2,8 @@
 
 - F1/F2/F3 percorrem 100% -> 75% -> 50% -> oculto -> 100% (informações, tráfego
   CAN, miniatura da câmera) e o estado aparece como notificação no HUD.
+- F4 chama camera_manager.proximo_fov() (o ciclo do FOV é testado em
+  tests/test_camera_fov.py).
 - A notificação não pode ser apagada no quadro seguinte: o código original
   enviava "Automatic Transmission"/"Position lights" a cada quadro.
 
@@ -90,7 +92,7 @@ def ambiente(monkeypatch):
         controle.parse_events(None, world, clock, False, can)
 
     quadro()  # 1º quadro: notificações iniciais (câmbio, luzes)
-    yield SimpleNamespace(hud=hud, quadro=quadro, notificacoes=notificacoes, pygame=pygame)
+    yield SimpleNamespace(hud=hud, quadro=quadro, notificacoes=notificacoes, pygame=pygame, world=world)
     pygame.quit()
 
 
@@ -107,6 +109,14 @@ def test_tecla_percorre_os_estados_e_notifica(ambiente, tecla, painel, nome):
         ambiente.quadro(getattr(ambiente.pygame, tecla))
         assert p.rotulo == rotulo
         assert ambiente.notificacoes[-1] == f"{nome}: {rotulo}"
+
+
+def test_f4_troca_o_fov_da_camera(ambiente, monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(ambiente.world.camera_manager, "proximo_fov",
+                        lambda: chamadas.append("F4"), raising=False)
+    ambiente.quadro(ambiente.pygame.K_F4)
+    assert chamadas == ["F4"], "F4 não chamou camera_manager.proximo_fov()"
 
 
 def test_notificacao_nao_e_apagada_no_quadro_seguinte(ambiente):

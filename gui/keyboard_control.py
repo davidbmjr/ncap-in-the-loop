@@ -13,6 +13,7 @@ try:
         K_F1,
         K_F2,
         K_F3,
+        K_F4,
         K_LEFT,
         K_MINUS,
         K_RIGHT,
@@ -89,6 +90,9 @@ class KeyboardControl(object):
                     world.hud.ciclar_painel(world.hud.painel_can)
                 elif event.key == K_F3:
                     world.hud.ciclar_painel(world.hud.painel_camera)
+                # F4: FOV da câmera principal 90 -> 110 -> 130 -> 90 graus
+                elif event.key == K_F4:
+                    world.camera_manager.proximo_fov()
                 elif event.key == K_v and pygame.key.get_mods() & KMOD_SHIFT:
                     world.next_map_layer(reverse=True)
                 elif event.key == K_v:

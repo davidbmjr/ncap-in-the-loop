@@ -7,6 +7,7 @@
 - escala_env / monitor_env: leem CARLA_WIN_SCALE, CONTROLS_WIN_SCALE,
   CARLA_WIN_DISPLAY e CONTROLS_WIN_DISPLAY, voltando ao padrão se inválidas.
 - CicloPainel: F1/F2/F3 percorrem 100% -> 75% -> 50% -> oculto -> 100%.
+- CicloFOV: F4 percorre o FOV da câmera principal 90 -> 110 -> 130 -> 90 graus.
 """
 import os
 
@@ -86,3 +87,23 @@ class CicloPainel:
 
     def notificacao(self):
         return f"{self.nome}: {self.rotulo}"
+
+
+class CicloFOV:
+    """FOV horizontal da câmera principal, em graus: 90 -> 110 -> 130 -> 90."""
+
+    VALORES = (90, 110, 130)
+
+    def __init__(self):
+        self._indice = 0
+
+    @property
+    def fov(self):
+        return self.VALORES[self._indice]
+
+    def avancar(self):
+        self._indice = (self._indice + 1) % len(self.VALORES)
+        return self.fov
+
+    def notificacao(self):
+        return f"FOV da câmera: {self.fov}°"

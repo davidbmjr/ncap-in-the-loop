@@ -87,3 +87,10 @@ def test_ciclo_painel_notificacao():
     p.avancar()
     p.avancar()
     assert p.notificacao() == "Informações: oculto"
+
+
+def test_ciclo_fov():
+    c = layout.CicloFOV()
+    vistos = [c.fov] + [c.avancar() for _ in range(3)]
+    assert vistos == [90, 110, 130, 90]
+    assert c.notificacao() == "FOV da câmera: 90°"

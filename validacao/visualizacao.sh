@@ -119,6 +119,29 @@ REF_P=$(versao_antes "${MSG_PAINEIS}" gui/keyboard_control.py "${WORK}/kctrl_ant
 negativo "teclas F1/F2/F3 e notificação (contra ${REF_P})" \
     pytest_com tests/test_teclas_visualizacao.py teclas_antes_paineis KCTRL_PATH="${WORK}/kctrl_antes_paineis.py"
 
+echo; echo "== 3. F4: FOV da câmera principal 90 -> 110 -> 130 -> 90, na mesma posição"
+esperar "CicloFOV" pytest_com tests/test_layout.py layout_fov
+mutante gui/layout.py "${WORK}/layout_fov_sem_volta.py" \
+    "    VALORES = (90, 110, 130)" "    VALORES = (90, 110, 130, 150)"
+negativo "FOV volta a 90 depois de 130 (mutante: um valor a mais)" \
+    pytest_com tests/test_layout.py layout_fov_sem_volta LAYOUT_PATH="${WORK}/layout_fov_sem_volta.py"
+esperar "CameraManager recria o sensor com o novo FOV na mesma posição" \
+    pytest_com tests/test_camera_fov.py camera_fov
+mutante gui/camera_manager.py "${WORK}/cammgr_sem_respawn.py" \
+    "            self.set_sensor(self.index, notify=False, force_respawn=True)
+        self.hud.notification(self.ciclo_fov.notificacao())" \
+    "            pass  # mutante: não recria o sensor
+        self.hud.notification(self.ciclo_fov.notificacao())"
+negativo "F4 recria o sensor (mutante: só muda o blueprint)" \
+    pytest_com tests/test_camera_fov.py camera_fov_sem_respawn CAMMGR_PATH="${WORK}/cammgr_sem_respawn.py"
+MSG_FOV='feat: F4 percorre o FOV da câmera principal'
+REF_F=$(versao_antes "${MSG_FOV}" gui/camera_manager.py "${WORK}/cammgr_antes_fov.py")
+versao_antes "${MSG_FOV}" gui/keyboard_control.py "${WORK}/kctrl_antes_fov.py" > /dev/null
+negativo "CameraManager com FOV (contra ${REF_F})" \
+    pytest_com tests/test_camera_fov.py camera_fov_antes CAMMGR_PATH="${WORK}/cammgr_antes_fov.py"
+negativo "tecla F4 (contra ${REF_F})" \
+    pytest_com tests/test_teclas_visualizacao.py teclas_antes_fov KCTRL_PATH="${WORK}/kctrl_antes_fov.py"
+
 echo
 if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/visualizacao/)"
 else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/visualizacao/)"; fi

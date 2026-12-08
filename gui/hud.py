@@ -41,6 +41,7 @@ Use ARROWS or WASD keys for control.
     F1           : info panel 100% > 75% > 50% > hidden
     F2           : CAN traffic panel 100% > 75% > 50% > hidden
     F3           : AVTP camera thumbnail 100% > 75% > 50% > hidden
+    F4           : camera FOV 90 > 110 > 130 degrees
     H/?          : toggle help
     ESC          : quit
 """

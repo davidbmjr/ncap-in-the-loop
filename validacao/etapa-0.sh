@@ -26,7 +26,21 @@ PRESERVE="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTI
 FAKE_PID=99999999   # acima do pid_max do Linux (4194304): nunca é um processo real
 
 WORK="$(mktemp -d)"
-trap 'exec 7>&- 2>/dev/null; rm -rf "${WORK}"' EXIT
+# Limpeza segura: só apaga/mata algo se WORK for o diretório criado pelo mktemp.
+work_seguro() { [[ -n "${WORK:-}" && -d "${WORK}" && "${WORK}" == /tmp/tmp.* ]]; }
+# sb_seguro DIR: DIR é um subdiretório do WORK
+sb_seguro() { work_seguro && [[ -n "${1:-}" && "$1" == "${WORK}/"?* ]]; }
+limpar_processos() {
+    if work_seguro; then pkill -f "${WORK}/" 2>/dev/null || true
+    else echo "[aviso] WORK='${WORK:-}' não parece do mktemp; pkill não executado"; fi
+}
+limpar_tudo() {
+    exec 7>&- 2>/dev/null
+    limpar_processos
+    if work_seguro; then rm -rf "${WORK}"
+    else echo "[aviso] WORK='${WORK:-}' não parece do mktemp; rm -rf não executado"; fi
+}
+trap limpar_tudo EXIT
 
 FALHAS=0
 exec > >(tee "${EVID}/resumo.txt") 2>&1
@@ -58,9 +72,18 @@ BASE_REF="${BASE_REF:-$(git log --format=%H -1 --grep="Merge branch 'feat/oculta
 if [[ -z "${BASE_REF}" ]]; then echo "[FALHA] commit de referência não encontrado"; exit 2; fi
 echo "Referência antiga (negativos): $(git log --format='%h %s' -1 "${BASE_REF}")"
 OLD="${WORK}/antigo"; mkdir -p "${OLD}"
-for f in 1_up_environment.sh 2_down_environment.sh vehicle_controls_module.py; do
+for f in 0_install_dependencies.sh 1_up_environment.sh 2_down_environment.sh vehicle_controls_module.py; do
     git show "${BASE_REF}:${f}" > "${OLD}/${f}"
 done
+
+# versao_antes "MENSAGEM" ARQUIVO DESTINO: grava em DESTINO o ARQUIVO como era
+# logo antes do commit com essa mensagem (antes de o commit existir: o HEAD).
+versao_antes() {
+    local ref; ref="$(git log --format=%H -1 --grep="$1")"
+    ref="${ref:+${ref}^}"; ref="${ref:-HEAD}"
+    git show "${ref}:$2" > "$3"
+    git log --format=%h -1 "${ref}"
+}
 
 # --- Stubs --------------------------------------------------------------------
 STUBS="${WORK}/bin"; mkdir -p "${STUBS}" "${WORK}/conda/bin"
@@ -95,6 +118,7 @@ chmod +x "${FAKE_PY}" "${STUBS}"/*
 run_up() {
     local src=$1 tag=$2; shift 2
     local sb="${WORK}/up_${tag}"
+    sb_seguro "${sb}" || { echo "[aviso] sandbox inválido: ${sb}"; return 1; }
     rm -rf "${sb}"; mkdir -p "${sb}/avtp_network"
     cp "${src}" "${sb}/1_up_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"
     ( cd "${sb}" && env -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u AVTP_CAPTURE \
@@ -116,6 +140,7 @@ sb_up() { echo "${WORK}/up_$1"; }
 # run_down ARQUIVO TAG — roda uma cópia do 2_down no sandbox
 run_down() {
     local src=$1 tag=$2 sb="${WORK}/down_$2"
+    sb_seguro "${sb}" || { echo "[aviso] sandbox inválido: ${sb}"; return 1; }
     rm -rf "${sb}"; mkdir -p "${sb}/avtp_network"
     cp "${src}" "${sb}/2_down_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"; : > "${sb}/sleep.log"
     ( cd "${sb}" && env PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" SLEEP_LOG="${sb}/sleep.log" FAKE_PY="${FAKE_PY}" \
@@ -128,6 +153,14 @@ run_down() {
 sb_down() { echo "${WORK}/down_$1"; }
 
 # --- Verificações (cada uma devolve 0 = passou) ---------------------------------
+chk_gitignore_diff() { # ANTES DEPOIS: nada some; o que entra é só output_stream*
+    local removidos adicionados
+    removidos=$(LC_ALL=C comm -23 <(LC_ALL=C sort "$1") <(LC_ALL=C sort "$2"))
+    adicionados=$(LC_ALL=C comm -13 <(LC_ALL=C sort "$1") <(LC_ALL=C sort "$2"))
+    { echo "# deixaram de ser ignorados:"; echo "${removidos}"; echo "# passaram a ser ignorados:"; echo "${adicionados}"; } \
+        > "${WORK}/gitignore_diff_$(basename "$2").txt"
+    [[ -z "${removidos}" ]] && ! grep -v '^output_stream' <<< "${adicionados}" | grep -q .
+}
 chk_sudo_e() {   # nenhuma linha com "sudo -E" fora de comentário
     local f linhas=""
     for f in "$@"; do linhas+="$(grep -Hn 'sudo -E' "${f}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"; done
@@ -267,8 +300,15 @@ if [[ -n "${GI_REF}" ]]; then
     git show "${GI_REF}^:.gitignore" > "${WORK}/gitignore_antes"
     git ls-files --others --ignored --directory --exclude-from="${WORK}/gitignore_antes" > "${EVID}/gitignore_ignorados_antes.txt"
     git ls-files --others --ignored --directory --exclude-from=.gitignore > "${EVID}/gitignore_ignorados_depois.txt"
-    esperar "o .gitignore corrigido ignora os mesmos arquivos que o anterior ($(git log --format=%h -1 "${GI_REF}")^)" \
-        cmp -s "${EVID}/gitignore_ignorados_antes.txt" "${EVID}/gitignore_ignorados_depois.txt"
+    # A linha quebrada "output_stream*# documentação..." não ignorava nada; a corrigida
+    # ignora os output_stream*.ts (intenção original). Fora isso, nada pode mudar.
+    esperar "o .gitignore corrigido só passa a ignorar output_stream* e não deixa de ignorar nada (vs $(git log --format=%h -1 "${GI_REF}")^)" \
+        chk_gitignore_diff "${EVID}/gitignore_ignorados_antes.txt" "${EVID}/gitignore_ignorados_depois.txt"
+    # negativo: um .gitignore sem a linha '*.md' deixa de ignorar CLAUDE.md etc.
+    grep -vx '\*\.md' .gitignore > "${WORK}/gitignore_sem_md"
+    git ls-files --others --ignored --directory --exclude-from="${WORK}/gitignore_sem_md" > "${WORK}/ignorados_sem_md.txt"
+    negativo "o .gitignore não deixa de ignorar nada (.gitignore sem '*.md')" \
+        chk_gitignore_diff "${EVID}/gitignore_ignorados_antes.txt" "${WORK}/ignorados_sem_md.txt"
 else
     falha "commit 'chore: corrige .gitignore' não encontrado"
 fi

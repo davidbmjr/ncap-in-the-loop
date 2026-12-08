@@ -8,7 +8,7 @@ O projeto é um fork do [**Yes, CARLA CAN**](https://github.com/luigiluz/yes-car
 
 ---
 
-## O que já funciona (marco 1: Etapas 0 a 3)
+## O que já funciona (Etapas 0 a 4 validadas)
 
 | Etapa | O que entrega | Estado |
 |---|---|---|
@@ -16,7 +16,7 @@ O projeto é um fork do [**Yes, CARLA CAN**](https://github.com/luigiluz/yes-car
 | 1 | Simulação em modo síncrono com passo fixo de **10 ms**, medição de desempenho e scripts do ambiente NCAP | ✅ |
 | 2 | **Ponte CAN**: o estado do carro (velocidade, rodas, guinada, acelerações, direção, pedais, carroceria) publicado no `vcan0` a cada passo | ✅ |
 | 3 | **Cenário CCRs** (*Car-to-Car Rear stationary*, alvo parado) com piloto automático de velocidade e avaliador conforme o protocolo Euro NCAP AEB C2C v4.3.1 | ✅ |
-| 4 | Radar Continental ARS408 emulado no `vcan2` | próxima |
+| 4 | **Radar Continental ARS408 emulado** no `vcan2`: lista de objetos (0x60A/0x60B) a cada 72 ms e estado do sensor (0x201/0x700), a partir da posição real dos atores | ✅ |
 | 5 | ECU de AEB em software (o equipamento sob teste) | próxima |
 | 6 | Malha fechada: a ECU freia o carro pelo CAN | próxima |
 | 7 | Matriz de testes automatizada com relatório | próxima |
@@ -34,15 +34,17 @@ flowchart LR
         S["Servidor do CARLA<br/>Town04, sem janela<br/>modo síncrono, passo 10 ms"]
         R["ncap.run<br/>único cliente que avança a simulação<br/>cenário + piloto + avaliador"]
         P["Ponte CAN<br/>ncap/ponte.py"]
+        RD["Radar ARS408 emulado<br/>ncap/radar.py"]
         V0[("vcan0<br/>barramento do veículo")]
-        V2[("vcan2<br/>barramento do radar<br/>(Etapa 4)")]
+        V2[("vcan2<br/>barramento do radar")]
         E["ECU de AEB<br/>(Etapa 5)"]
     end
-    S <-->|tick| R
+    S <-->|"tick"| R
     R --> P --> V0
+    R --> RD --> V2
     V0 --> E
     V2 --> E
-    E -.->|pedido de freio 0x0A0<br/>(Etapa 6)| V0
+    E -.->|"pedido de freio 0x0A0<br/>(Etapa 6)"| V0
 ```
 
 A cada passo de 10 ms, o `ncap.run` envia os quadros CAN do passo anterior, avança a simulação (`tick`), lê o estado do carro e codifica os próximos quadros. Como o passo é fixo e só o `ncap.run` avança a simulação, o mesmo teste dá o mesmo resultado a cada execução.
@@ -178,6 +180,7 @@ Interrompe o `ncap.run`, se estiver rodando (a limpeza dele devolve o servidor a
 | 3 | O servidor já estava em modo síncrono | Outro cliente está rodando ou uma sessão travou: `./ncap/down_ncap.sh` e `./ncap/up_ncap.sh` |
 | 4 | Barramento CAN indisponível | `vcan0`/`vcan2` não existem: rode `./ncap/up_ncap.sh` |
 | 9 | Servidor em outro mapa | Suba pelo `up_ncap.sh`, que já abre no Town04 (trocar de mapa com o servidor no ar derruba o CARLA 0.9.15) |
+| 10 | `ncap/dbc/radar.dbc` não encontrado | O DBC do radar fica fora do git: copie o arquivo à mão para `ncap/dbc/radar.dbc`, ou rode com `--sem-radar` |
 | 5 / 6 | Sem reta suficiente / colisão inesperada no cenário de medição | Veja o relatório |
 | 130 | Interrompido (Ctrl+C), depois da limpeza | — |
 
@@ -268,7 +271,10 @@ ncap/
 ├── ccrs.py                     # cenário CCRs: posiciona o alvo e avalia (Euro NCAP AEB C2C v4.3.1)
 ├── piloto.py                   # piloto PI de velocidade com anti-windup
 ├── ponte.py                    # estado do carro -> quadros CAN (veiculo.dbc)
+├── radar.py                    # radar ARS408 emulado -> quadros CAN no vcan2 (radar.dbc)
+├── periodos_radar.py           # confere períodos, ordem e MeasCounter do radar num candump
 ├── dbc/veiculo.dbc             # mensagens 0x110–0x150
+├── dbc/radar.dbc               # subconjunto do ARS408 (FORA do git: copie à mão)
 ├── repeticoes.py               # repete o CCRs N vezes e confere o resultado
 ├── medir_desempenho.py         # checagem de desempenho (opcional)
 ├── config.py                   # todas as constantes; as escolhas nossas estão marcadas como PROPOSTA
@@ -283,5 +289,5 @@ Convenção do `config.py`: todo valor que vem do protocolo cita a seção (por 
 
 - Base: [**Yes, CARLA CAN**](https://github.com/luigiluz/yes-carla-can), de Luigi Luz e colaboradores (SBRC 2026, Salão de Ferramentas), sob licença MIT. Ao usar este trabalho, cite também o artigo original.
 - Cenários: *Euro NCAP TEST PROTOCOL – AEB Car-to-Car systems*, versão 4.3.1 (fevereiro de 2024).
-- O DBC original do radar Continental ARS408 **não** está no repositório: é material da Continental. O emulador do radar (Etapa 4) vai usar um DBC próprio, só com as mensagens necessárias.
+- O DBC original do radar Continental ARS408 **não** está no repositório: é material da Continental. O emulador do radar (Etapa 4) usa um DBC próprio, só com as mensagens necessárias, que fica fora do git até decidirmos a licença. Sem ele, os testes do radar pulam com aviso e o `ncap.run` sai com o código 10 (ou rode com `--sem-radar`).
 - Licença: MIT (veja [LICENSE](LICENSE)).

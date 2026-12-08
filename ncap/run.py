@@ -164,6 +164,9 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         "aquecimento": aq,
         "tick": estatisticas.resumo(tempos[aq:]),
         "tick_aquecimento_max_ms": max(tempos[:aq]) * 1000.0 if aq else None,
+        # ticks que, sozinhos, já passaram do passo (no tempo real seriam atraso certo)
+        "acima_do_passo": sum(1 for t in tempos[aq:] if t > op.passo),
+        "acima_do_passo_aquecimento": sum(1 for t in tempos[:aq] if t > op.passo),
         "tempo_real": None,
         "ego": {"blueprint": op.blueprint, "spawn_indice": indice,
                 "velocidade_final_m_s": velocidade, "distancia_m": distancia},
@@ -195,6 +198,7 @@ def descrever(r):
     linha = ("%s/%s %s passo %.0f ms: média %.2f | p50 %.2f | p95 %.2f | p99 %.2f | máx %.2f ms (n=%d)"
              % (r["cenario"], r["modo"], r["mapa"], r["passo_s"] * 1000, t["media_ms"], t["p50_ms"],
                 t["p95_ms"], t["p99_ms"], t["max_ms"], t["n"]))
+    linha += " | > passo: %d" % r["acima_do_passo"]
     if r["tempo_real"]:
         linha += " | overruns %d (%d após o aquecimento), atraso máx %.2f ms" % (
             r["tempo_real"]["overruns"], r["tempo_real"]["overruns_apos_aquecimento"],

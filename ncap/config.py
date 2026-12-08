@@ -14,7 +14,10 @@ MAPA = "Town04"               # CLAUDE.md: Town04 para os testes (rodovia longa 
 # --- Passo da simulação ------------------------------------------------------------
 # PROPOSTA: 10 ms ou 20 ms, conforme a medição da Etapa 1 (REGRA_PASSO abaixo).
 PASSO_S = 0.010
-PASSOS_MEDICAO = 1000         # PROPOSTA: 10 s de simulação a 10 ms
+# PROPOSTA: 5000 passos (50 s simulados a 10 ms). O p99 sai de 4980 amostras
+# (~50 acima dele; com 1000 passos eram ~10 e o p99 variou de 1,37 a 2,52 ms).
+# A medição completa (4 execuções, 2 em tempo real) leva ~2 min.
+PASSOS_MEDICAO = 5000
 # PROPOSTA: os primeiros passos depois de criar o ego (física acomodando, caches)
 # ficam fora das estatísticas; aparecem à parte no relatório.
 AQUECIMENTO_PASSOS = 20

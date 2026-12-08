@@ -26,6 +26,7 @@ def test_tipos_e_faixas():
     assert config.EGO_ROLE_NAME == "hero"
     assert 0.0 < config.ACELERADOR_ANDANDO <= 1.0
     assert config.PASSOS_MEDICAO > config.AQUECIMENTO_PASSOS >= 0
+    assert config.PASSOS_MEDICAO >= 5000, "p99 de poucas amostras varia demais (Etapa 1)"
 
 
 def test_passo_e_um_dos_passos_da_regra():

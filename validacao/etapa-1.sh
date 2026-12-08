@@ -185,6 +185,17 @@ negativo_pytest "run.py estabiliza depois de carregar o mapa (mutante: não esta
     run_sem_estabilizar test_estabiliza_depois_de_carregar_o_mapa \
     tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_estabilizar.py"
 
+mutante ncap/run.py "${WORK}/run_acima_2x.py" \
+    '        "acima_do_passo": sum(1 for t in tempos[aq:] if t > op.passo),' \
+    '        "acima_do_passo": sum(1 for t in tempos[aq:] if t > 2 * op.passo),'
+negativo_pytest "ticks acima do passo (mutante: compara com 2x o passo)" \
+    run_acima_2x test_conta_ticks_acima_do_passo \
+    tests/test_ncap_run.py RUN_PATH="${WORK}/run_acima_2x.py"
+mutante ncap/config.py "${WORK}/config_1000_passos.py" "PASSOS_MEDICAO = 5000" "PASSOS_MEDICAO = 1000"
+chk_passos() { grep -qE '^PASSOS_MEDICAO = ([5-9][0-9]{3}|[1-9][0-9]{4,})$' "$1"; }
+esperar "PASSOS_MEDICAO >= 5000 no config.py" chk_passos ncap/config.py
+negativo "PASSOS_MEDICAO >= 5000 (mutante: 1000)" chk_passos "${WORK}/config_1000_passos.py"
+
 echo; echo "== 3b. medir_desempenho: pior p99, decisão final, resumo com o estado da máquina"
 esperar "consolidar/decisao_final/texto_resumo" pytest_com tests/test_ncap_medir.py medir
 mutante ncap/medir_desempenho.py "${WORK}/medir_melhor_p99.py" \

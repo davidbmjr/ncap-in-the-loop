@@ -9,7 +9,7 @@ medir = carregar("medir_desempenho", "MEDIR_PATH")
 def resultado(cenario, modo, p99, media=1.0, passo=0.010, overruns=None):
     r = {"cenario": cenario, "modo": modo, "passo_s": passo,
          "tick": {"n": 980, "media_ms": media, "p50_ms": media, "p95_ms": p99 / 2, "p99_ms": p99, "max_ms": p99 * 2},
-         "tempo_real": None}
+         "tempo_real": None, "acima_do_passo": 0}
     if overruns is not None:
         r["tempo_real"] = {"overruns": overruns, "overruns_apos_aquecimento": overruns, "atraso_max_ms": 1.0}
     return r
@@ -73,10 +73,13 @@ def relatorio(inicio, fim, medicoes, servidor=None):
 def test_resumo_tem_tabela_maquina_e_decisao():
     m = medicao([2.0, 3.0, 2.5, 4.0])
     m["resultados"][2]["tempo_real"] = {"overruns": 3, "overruns_apos_aquecimento": 2, "atraso_max_ms": 1.5}
+    m["resultados"][1]["acima_do_passo"] = 7
     texto = medir.texto_resumo(relatorio(estado(), estado(), [m]))
     assert "máquina (início): tomada | bateria 76% Not charging | governor performance" in texto
     assert "AMD Ryzen 7 7735HS" in texto
     assert "parado_tempo_real_10ms" in texto and "2/980" in texto
+    linha_andando = next(l for l in texto.splitlines() if l.startswith("andando_livre_10ms"))
+    assert linha_andando.split()[-2:] == ["7", "-"], "coluna '> passo' do andando_livre"
     assert "DECISÃO: passo de 10 ms (pior p99 4.00 ms" in texto
     assert "AVISO" not in texto
 

@@ -60,14 +60,16 @@ def decisao_final(medicoes):
 
 
 def tabela(resultados):
-    linhas = ["%-26s %7s %7s %7s %7s %7s %9s" % ("execução", "média", "p50", "p95", "p99", "máx", "overruns")]
+    linhas = ["%-26s %7s %7s %7s %7s %7s %8s %9s" % (
+        "execução", "média", "p50", "p95", "p99", "máx", "> passo", "overruns")]
     for r in resultados:
         t = r["tick"]
         ov = "-"
         if r.get("tempo_real"):
             ov = "%d/%d" % (r["tempo_real"]["overruns_apos_aquecimento"], t["n"])
-        linhas.append("%-26s %7.2f %7.2f %7.2f %7.2f %7.2f %9s" % (
-            nome_execucao(r), t["media_ms"], t["p50_ms"], t["p95_ms"], t["p99_ms"], t["max_ms"], ov))
+        linhas.append("%-26s %7.2f %7.2f %7.2f %7.2f %7.2f %8d %9s" % (
+            nome_execucao(r), t["media_ms"], t["p50_ms"], t["p95_ms"], t["p99_ms"], t["max_ms"],
+            r["acima_do_passo"], ov))
     return linhas
 
 
@@ -89,7 +91,8 @@ def texto_resumo(rel):
         linhas.append("AVISO: o estado da máquina mudou durante a medição: %s" % "; ".join(
             "%s %s -> %s" % m for m in rel["maquina"]["mudancas"]))
     for medicao in rel["medicoes"]:
-        linhas += ["", "passo %.0f ms (tempos do world.tick() em ms; overruns = após o aquecimento/n):"
+        linhas += ["", "passo %.0f ms (tempos do world.tick() em ms; '> passo' = ticks com tick > passo; "
+                   "overruns = após o aquecimento/n):"
                    % (medicao["passo_s"] * 1000)]
         linhas += tabela(medicao["resultados"])
         d = medicao["decisao"]

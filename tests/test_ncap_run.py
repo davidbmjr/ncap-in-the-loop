@@ -236,6 +236,25 @@ def test_modo_tempo_real_conta_overruns():
     assert r["tick"]["max_ms"] == pytest.approx(15.0)
 
 
+def test_conta_ticks_acima_do_passo():
+    t = {"agora": 0.0}
+    # 1º tick: o ego passa a existir (fora da medição); 5 de aquecimento (um de
+    # 12 ms); depois um de 15 ms e um de 9,9 ms (abaixo do passo)
+    duracoes = iter([0.001] + [0.001, 0.012, 0.001, 0.001, 0.001] + [0.015, 0.0099] + [0.001] * 100)
+    m = Mundo()
+    tick_original = m.tick
+
+    def tick():
+        tick_original()
+        t["agora"] += next(duracoes)
+
+    m.tick = tick
+    r = executar(m, relogio=lambda: t["agora"])
+    assert r["acima_do_passo"] == 1          # só o de 15 ms
+    assert r["acima_do_passo_aquecimento"] == 1
+    assert "> passo: 1" in run.descrever(r)
+
+
 # --- o finally restaura sempre -----------------------------------------------------------
 
 def test_ctrl_c_no_meio_restaura_e_destroi():

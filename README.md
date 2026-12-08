@@ -1,669 +1,287 @@
-# Yes, CARLA CAN
+# NCAP in the Loop
 
-**Yes, CARLA CAN** is an automotive cybersecurity experimentation platform that extends the [CARLA](https://carla.org/) driving simulator with a virtual [CAN bus](https://en.wikipedia.org/wiki/CAN_bus). It lets you run attack and defense experiments against a simulated vehicle network without any dedicated hardware.
+Testes automatizados de sistemas de assistência ao motorista (ADAS) em cenários do **Euro NCAP**, rodando no simulador **CARLA**, com a ECU sob teste conversando com o carro simulado **por CAN**, como faria num veículo de verdade.
 
-This work was accepted for the Salão de Ferramentas of the Simpósio Brasileiro de Redes de Computadores e Sistemas Distribuídos (SBRC) 2026 and is currently under revision by the Artifact Technical Committee.
+O projeto é um fork do [**Yes, CARLA CAN**](https://github.com/luigiluz/yes-carla-can), de Luigi Luz e colaboradores, aceito no Salão de Ferramentas do SBRC 2026, que liga o CARLA a um barramento CAN virtual. Sobre essa base, acrescentamos a camada `ncap/`, que transforma o simulador numa bancada de testes repetíveis: cenário padronizado, passo de simulação fixo, estado do veículo publicado no CAN e veredito automático (aprovado, reprovado ou inválido).
 
-## Architecture overview
-
-The project architecture and its main modules are presented in the following figure:
-
-<p align="center">
-  <img src="images/yes-we-can-architecture.png" alt="Yes, CARLA CAN — architecture overview">
-</p>
-
-The platform is composed of the following modules:
-
-- **Virtual CAN Bus (SocketCAN)** — a kernel-level virtual network interface (`vcan0`) that acts as the shared communication medium. All other modules connect to it to send or receive CAN frames, mimicking a real in-vehicle bus.
-- **CAN DBC Network Configuration** — a DBC file (`data/carla.dbc`) that defines the message IDs, signal encoding, and transmission periods for the virtual network. It is the single source of truth for the CAN message schema used across all modules.
-- **CARLA Client Module** (`CARLA_client_module.py`) — connects to the CARLA simulator server, spawns the ego vehicle, and attaches the sensors used in the simulation: collision, GNSS, IMU, lane invasion, and radar.
-- **Vehicle Controls Module** (`vehicle_controls_module.py`) — captures keyboard inputs and translates them into CAN frames according to the DBC schema, publishing them onto `vcan0` to control the simulated vehicle.
-- **Cyberattacks Module** (`cyberattacks_module.py`) — injects malicious CAN frames onto the bus. Supports Denial-of-Service (DoS) flooding and reverse-engineering-based feature spoofing (e.g. forcing hand brake or lights).
-- **Intrusion Detection Module** (`intrusion_detection_module.py`) — listens to `vcan0` in real time and applies statistical detection algorithms to identify anomalous traffic patterns and raise alerts.
-
-The network node modules (CARLA client, vehicle controls, cyberattacks and intrusion detection) run concurrently on a single machine, making experiments fully self-contained and reproducible. Each layer is also independently extensible — new attack types, detection algorithms, or vehicle configurations can be integrated by following the existing module structure.
-
-The modules in execution will look like the ones in the following image:
-
-<p align="center">
-  <img src="images/running-platform.png" alt="Yes, CARLA CAN — platform running with all modules">
-</p>
-
-The following section maps each of these modules to their corresponding files and directories in the repository.
-
-## Repository organization
-
-```
-yes-carla-can/
-│
-├── 0_install_dependencies.sh     # Installs all system and Python dependencies
-├── 1_up_environment.sh           # Starts CARLA, vcan0, and the core modules
-├── 2_down_environment.sh         # Tears down the simulation environment cleanly
-│
-├── CARLA_client_module.py        # Connects to CARLA, spawns the ego vehicle and sensors
-├── vehicle_controls_module.py    # Translates keyboard input into CAN frames on vcan0
-├── cyberattacks_module.py        # CLI entry point for injecting attack traffic onto vcan0
-├── intrusion_detection_module.py # CLI entry point for running IDS algorithms on vcan0
-│
-├── requirements.txt              # Python package dependencies
-│
-├── attacks/                      # Attack algorithm implementations
-│   ├── denial_of_service.py      #   DoS flooding attack
-│   └── reverse_engineering.py    #   Feature spoofing via reverse-engineered CAN IDs
-│
-├── can_network/                  # CAN network abstraction layer
-│   ├── dbc.py                    #   DBC loading, validation, and message definitions
-│   └── network.py                #   SocketCAN interface (send/receive frames)
-│
-├── defense/                      # IDS algorithm implementations
-│   └── id_time_intrusion_detection.py  # Statistical inter-arrival time detector
-│
-├── gui/                          # Graphical interface components
-│   ├── world.py                  #   CARLA world and vehicle management
-│   ├── hud.py                    #   On-screen heads-up display
-│   ├── camera_manager.py         #   Camera sensor rendering
-│   ├── can_traffic_display.py    #   Live CAN traffic dashboard (Dash)
-│   ├── keyboard_control.py       #   Keyboard input handler
-│   ├── functions.py              #   GUI utility functions
-│   └── text.py                   #   Text rendering helpers
-│
-├── sensors/                      # CARLA sensor wrappers
-│   ├── collision.py              #   Collision sensor
-│   ├── gnss.py                   #   GNSS (GPS) sensor
-│   ├── imu.py                    #   IMU sensor
-│   ├── lane_invasion.py          #   Lane invasion sensor
-│   └── radar.py                  #   Radar sensor
-│
-├── data/                         # Network data and analysis
-│   ├── carla.dbc                 #   DBC file defining the virtual CAN network schema
-│   ├── can_bus_data_analyzer.py  #   Traffic analysis script
-│   └── candump_csv_parser.py     #   Parser for candump log files
-│
-├── tests/                        # Automated unit test suite (pytest)
-│   ├── conftest.py               #   Session fixtures (carla stub)
-│   ├── constants.py              #   Shared DBC content strings
-│   ├── test_dbc.py               #   Tests for DBC loading and validation rules
-│   └── test_network_encoding.py  #   Tests for CARLA↔CAN value encoding/decoding
-│
-├── carla-0-9-15/                 # CARLA 0.9.15 simulator installation (downloaded by script)
-│
-└── images/                       # Images used in this README
-```
+É a parte de simulação do modelo de negócio **HIL-as-a-Service**: os mesmos cenários rodam hoje contra uma ECU em software e, no futuro, contra uma ECU física ligada por uma interface CAN.
 
 ---
 
-# README Structure
+## O que já funciona (marco 1: Etapas 0 a 3)
 
-This README is organized as follows:
-
-- [**Considered Badges**](#considered-badges): the evaluation badges being requested for this artifact submission.
-- [**Basic Information**](#basic-information): hardware and software environment used to develop and test the platform.
-- [**Dependencies**](#dependencies): software packages and tools required to run the platform.
-- [**Security Concerns**](#security-concerns): security notes for users running the platform.
-- [**Installation**](#installation): step-by-step process to download and install the platform.
-- [**Minimal Test**](#minimal-test): minimal execution test to verify a successful installation.
-- [**Experiments**](#experiments): step-by-step reproduction of the paper's demonstrations.
-- [**Unit Tests**](#unit-tests): automated test suite for validating DBC and encoding logic.
-- [**LICENSE**](#license): the project's open-source license.
-
----
-
-# Considered Badges
-
-The considered badges are: Available, Functional, Sustainable, and Reproducible.
-
----
-
-# Basic Information
-
-**Hardware** (tested configuration):
-
-| Component | Specification |
-|---|---|
-| **Machine** | Lenovo ThinkPad L14 |
-| **CPU** | 11th Gen Intel Core i5-1135G7 @ 2.40GHz (4 cores / 8 threads, up to 4.2 GHz) |
-| **RAM** | 16 GB (shared with GPU if using an integrated graphics card) |
-| **GPU** | Intel Iris Xe Graphics (Tiger Lake TGL GT2) — integrated GPU, Vulkan-capable |
-| **Storage** | ≥ 27 GB free (CARLA 0.9.15: ~27 GB; remaining platform files: ~22 MB) |
-
-> **Note:** The CARLA simulator dominates disk usage. Ensure at least 27 GB of free storage is available before running the install script.
-
-> **Note:** The platform was tested on an integrated GPU that shares system RAM with the CPU, and it runs well for the experiments described in this README under that configuration. For heavier CARLA workloads, [CARLA's official repository](https://github.com/carla-simulator/carla) recommends a dedicated GPU (NVIDIA RTX 3070 / 3080 / 4090).
-
-**Software**:
-
-| Component | Specification |
-|---|---|
-| **OS** | Ubuntu/Debian-based Linux (tested on Debian GNU/Linux 13 — Trixie and Ubuntu 22.04 LTS Jammy Jellyfish) |
-| **Package manager** | conda / Miniconda |
-| **Python** | 3.9 |
-
-> **Note:** Python 3.9 is managed by conda inside the `n4s_env` environment created by the install script. You do not need to change or downgrade your system Python.
-
-> **Note:** All experiments were conducted on Ubuntu/Debian systems. Behaviour on Windows/WSL or macOS was not tested.
-
----
-
-# Dependencies
-
-"Yes, CARLA CAN" depends on the following software components:
-
-| Dependency | Version | Purpose |
+| Etapa | O que entrega | Estado |
 |---|---|---|
-| **conda / Miniconda** | any | Python virtual environment management |
-| **Python** | 3.9 | Runtime (managed by conda inside `n4s_env`) |
-| **carla** | 0.9.15 | Python client for the CARLA simulator |
-| **cantools** | see `requirements.txt` | DBC file parsing and CAN frame encoding/decoding |
-| **python-can** | see `requirements.txt` | SocketCAN interface for sending/receiving CAN frames |
-| **dash** | see `requirements.txt` | Web-based CAN traffic visualisation dashboard |
-| **matplotlib** | see `requirements.txt` | Plotting and data visualisation |
-| **CARLA 0.9.15** | 0.9.15 | Autonomous driving simulator (server) |
-| **can-utils** | Linux system package | Kernel modules and CLI tools for the virtual CAN interface (`vcan0`) |
-| **libvulkan1** | Linux system package | Vulkan runtime required by the CARLA (UE4) binary, even in headless/offscreen mode |
-| **mesa-vulkan-drivers** | Linux system package | Mesa Vulkan ICD; provides the software Vulkan implementation on machines without a discrete GPU |
-| **curl** | Linux system package | Used by the install script to download the Miniconda installer |
-| **gdown** | see `requirements.txt` | Used by the install script to download the CARLA binary from our Google Drive mirror (default) |
-| **wget** | Linux system package | Used by the install script to download the CARLA binary from the original CARLA URL (only when `DOWNLOAD_FROM_CARLA_GITHUB=true`) |
+| 0 | Ambiente do Yes, CARLA CAN funcionando no Ubuntu 26.04 (sudo-rs, conda, logs, desligamento limpo) | ✅ |
+| 1 | Simulação em modo síncrono com passo fixo de **10 ms**, medição de desempenho e scripts do ambiente NCAP | ✅ |
+| 2 | **Ponte CAN**: o estado do carro (velocidade, rodas, guinada, acelerações, direção, pedais, carroceria) publicado no `vcan0` a cada passo | ✅ |
+| 3 | **Cenário CCRs** (*Car-to-Car Rear stationary*, alvo parado) com piloto automático de velocidade e avaliador conforme o protocolo Euro NCAP AEB C2C v4.3.1 | ✅ |
+| 4 | Radar Continental ARS408 emulado no `vcan2` | próxima |
+| 5 | ECU de AEB em software (o equipamento sob teste) | próxima |
+| 6 | Malha fechada: a ECU freia o carro pelo CAN | próxima |
+| 7 | Matriz de testes automatizada com relatório | próxima |
+| 8–11 | Mais cenários (CCRm, CCRb, ACC), injeção de falhas, OpenSCENARIO e ECU física | planejadas |
 
-All Python packages are listed in `requirements.txt`. The full installation is handled automatically by the provided script — see the [Installation](#installation) section.
-
-> **Note:** The original CARLA distribution domain has been unreliable, so by default the install script downloads CARLA from a Google Drive mirror using `gdown` instead. Set `DOWNLOAD_FROM_CARLA_GITHUB=true` to fall back to the original CARLA URL.
+**Hoje, sem ECU, o CCRs reprova sempre, e do mesmo jeito.** Isso é proposital: prova que o avaliador funciona antes de existir algo para avaliar. A partir da Etapa 6, o mesmo teste deve passar a aprovar com a ECU de AEB na malha.
 
 ---
 
-# Security Concerns
+## Como funciona
 
-The installation and setup process requires elevated privileges (`sudo`) on the user's machine for two operations:
+```mermaid
+flowchart LR
+    subgraph PC["Computador (Ubuntu)"]
+        S["Servidor do CARLA<br/>Town04, sem janela<br/>modo síncrono, passo 10 ms"]
+        R["ncap.run<br/>único cliente que avança a simulação<br/>cenário + piloto + avaliador"]
+        P["Ponte CAN<br/>ncap/ponte.py"]
+        V0[("vcan0<br/>barramento do veículo")]
+        V2[("vcan2<br/>barramento do radar<br/>(Etapa 4)")]
+        E["ECU de AEB<br/>(Etapa 5)"]
+    end
+    S <-->|tick| R
+    R --> P --> V0
+    V0 --> E
+    V2 --> E
+    E -.->|pedido de freio 0x0A0<br/>(Etapa 6)| V0
+```
 
-1. **System package installation**: `0_install_dependencies.sh` calls `apt-get install` for `can-utils`, `curl`, `wget`, `libvulkan1`, and `mesa-vulkan-drivers`, which requires `sudo` access.
-2. **Kernel module loading**: `1_up_environment.sh` loads the `vcan` Linux kernel module via `modprobe vcan` and creates a virtual network interface (`vcan0`), which also requires `sudo`.
+A cada passo de 10 ms, o `ncap.run` envia os quadros CAN do passo anterior, avança a simulação (`tick`), lê o estado do carro e codifica os próximos quadros. Como o passo é fixo e só o `ncap.run` avança a simulação, o mesmo teste dá o mesmo resultado a cada execução.
 
-The virtual CAN interface (`vcan0`) is entirely software-defined and isolated from any real vehicle network and from the internet. It poses no risk to physical hardware or external systems.
+O radar fica num barramento separado (`vcan2`) por dois motivos: no carro real ele costuma ter um CAN privado, e os IDs de objetos do ARS408 (0x60A–0x60E) colidem com IDs do Yes, CARLA CAN.
 
 ---
 
-# Installation
+## Requisitos e configuração recomendada
 
-Run the install script once. It will handle everything, prompting you only if Miniconda is not yet present:
+Você **não precisa** refazer a análise de desempenho para usar o projeto. O passo de 10 ms já vem configurado e foi validado na máquina de referência abaixo, com muita folga: o p99 ficou em ~1,3 ms só para o `tick` e em ~1,9 ms para o laço completo (com a ponte CAN), contra um limite de 7 ms, e nenhum passo estourou os 10 ms.
+
+| | Recomendado | Máquina de referência (testada) |
+|---|---|---|
+| Sistema | Ubuntu 22.04 LTS ou mais novo (Debian/Ubuntu) | Ubuntu 26.04 LTS |
+| CPU | 8 threads ou mais | AMD Ryzen 7 7735HS (8 núcleos, 16 threads) |
+| RAM | 16 GB ou mais | 24 GB |
+| GPU | Qualquer uma com Vulkan; integrada serve | AMD Radeon 680M (integrada) |
+| Disco | 30 GB livres (o CARLA ocupa ~27 GB) | — |
+| Energia | **Notebook na tomada** | — |
+
+Os autores do Yes, CARLA CAN testaram a base num Intel i5-1135G7 com Iris Xe (integrada) no Debian 13 e no Ubuntu 22.04.
+
+Cada execução do `ncap.run` já mostra no relatório o p99 do passo e quantos passos estouraram o tempo. Se numa máquina mais fraca o p99 passar de 7 ms, veja a seção [Checagem de desempenho](#checagem-de-desempenho-opcional).
+
+**Três cuidados que valem para qualquer máquina:**
+- **Reinicie o servidor antes de testes que decidem algo:** `./ncap/down_ncap.sh && ./ncap/up_ncap.sh`. O desempenho do CARLA cai com o tempo de uso: com 57 minutos no ar, o p99 do laço subiu de ~1,9 ms para ~8 ms; com o servidor recém-iniciado, voltou a ~1,4 ms, e o resultado do teste foi idêntico. Os relatórios mostram há quanto tempo o servidor está no ar.
+- **Notebook na tomada,** com o perfil de energia em desempenho. Na bateria, o p99 chegou a ~5 ms.
+- **Feche programas pesados,** como o navegador, durante as medições.
+
+---
+
+## Instalação
 
 ```bash
+git clone https://github.com/davidbmjr/ncap-in-the-loop.git
+cd ncap-in-the-loop
 ./0_install_dependencies.sh
 ```
 
-What the script does:
-1. Installs `can-utils`, `curl`, `wget`, `libvulkan1`, and `mesa-vulkan-drivers` via `apt-get`.
-2. Checks for `conda`; if absent, offers to download and install Miniconda automatically.
-3. Creates the `n4s_env` conda environment with Python 3.9 (skips if it already exists).
-4. Installs all Python packages from `requirements.txt` into `n4s_env`.
-5. Downloads (from our Google Drive mirror via `gdown` by default) and extracts CARLA 0.9.15 into the `carla-0-9-15/` folder. Set `DOWNLOAD_FROM_CARLA_GITHUB=true` to download from the original CARLA URL instead.
+O script instala os pacotes do sistema (`can-utils`, `ffmpeg`, Vulkan etc.), o Miniconda (se faltar; responda **y**), cria o ambiente `n4s_env` com Python 3.9 e baixa o CARLA 0.9.15 (~27 GB) para `carla-0-9-15/`.
 
-After this step, all dependencies are installed and the platform is ready to be executed.
+Depois, **feche e abra o terminal** e ative o ambiente. Isso vale para todo terminal novo:
+
+```bash
+conda activate n4s_env
+```
+
+> Use sempre o Python 3.9 do `n4s_env`. O Python do sistema não tem os pacotes do projeto e, no Ubuntu 24.04 e no 26.04, é novo demais para o `carla` 0.9.15, que só existe até o Python 3.10. Os scripts param com uma mensagem clara se o `n4s_env` não estiver ativo.
 
 ---
 
-# Minimal Test - Starting the simulation environment
+## Primeiros passos
 
-You can bring the core simulation up with the following command:
-
-```bash
-./1_up_environment.sh
-```
-
-
-You should see an output like the following, meaning that the environment was properly brought up:
+### 1. Subir o ambiente NCAP
 
 ```bash
-Starting CARLA simulator...
-Setting up virtual CAN bus...
-Waiting for CARLA to start...
-4.26.2-0+++UE4+Release-4.26 522 0
-Disabling core dumps.
-Starting CARLA client module...
-Starting vehicle controls module...
-Environment is up!
+conda activate n4s_env
+./ncap/up_ncap.sh
 ```
 
-After a few seconds, the keyboard and CARLA client window will properly appear.
+O script pede a senha do `sudo` (para criar os barramentos virtuais) e sobe:
+- o **servidor do CARLA** já no mapa Town04, sem janela, em qualidade baixa, com o log em `logs/carla_server.log`;
+- o **`vcan0`** (veículo) e o **`vcan2`** (radar).
 
-#### Possible issues
+Leva menos de um minuto. No fim, ele mostra o próximo comando.
 
-<details>
-<summary><strong>Check if virtualCAN was properly set up</strong></summary>
-
-You can verify that the virtual CAN interface was created successfully:
+### 2. Conferir que tudo funciona
 
 ```bash
-ifconfig
+python -m ncap.run --cenario parado --passos 500
 ```
 
-`vcan0` should appear in the list of network interfaces:
+Cria o carro, roda 5 s de simulação e mostra o tempo de cada passo. Termina com código 0.
 
-<p align="center">
-  <img src="images/ifconfig_vcan0.png" alt="ifconfig output showing vcan0">
-</p>
+### 3. Ver o carro no CAN
 
-</details>
-
-<details>
-<summary><strong>Vulkan configuration (if the simulator fails to start)</strong></summary>
-
-On some Ubuntu systems, CARLA may not start correctly due to graphics driver issues. Install and configure Vulkan to resolve this:
-
-```bash
-vkconfig
-```
-
-Select the configuration shown below:
-
-<p align="center">
-  <img src="images/vulkan_config_highlighted.png" alt="Vulkan configuration">
-</p>
-
-Close `vkconfig` and re-run `1_up_environment.sh`.
-
-</details>
-
-<details>
-<summary><strong>CARLA selects the Intel GPU instead of NVIDIA (hybrid GPU systems)</strong></summary>
-
-On machines with both an Intel integrated GPU and an NVIDIA GPU, Vulkan may default to the Intel device and cause CARLA to crash. This might happen with Intel GPUs whose Vulkan support is incomplete or experimental. The error will look like:
-
-```
-MESA-INTEL: warning: Haswell Vulkan support is incomplete
-VulkanRHI::vkMapMemory(...) failed, VkResult=-5
-with error VK_ERROR_MEMORY_MAP_FAILED
-Segmentation fault (core dumped)
-```
-
-`1_up_environment.sh` automatically searches for an NVIDIA Vulkan ICD file (`nvidia_icd*.json`) across the standard system locations (`/usr/share/vulkan/icd.d` and `/etc/vulkan/icd.d`) and forces its use by setting `VK_ICD_FILENAMES` before launching CARLA. No manual action is required if the NVIDIA driver is properly installed.
-
-If the issue persists, you can force a specific ICD file manually. The path may vary depending on your system and driver version — it is typically under `/usr/share/vulkan/icd.d/` or `/etc/vulkan/icd.d/`, but the exact location may differ:
-
-```bash
-VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json ./1_up_environment.sh
-```
-
-</details>
-
-<br>
-
-Internally, `1_up_environment.sh`:
-1. Launches the **CARLA simulator** in headless, low-quality mode (`-RenderOffScreen -quality-level=Low`) to minimise resource usage.
-2. Creates the **virtual CAN bus** (`vcan0`) using the Linux kernel `vcan` module.
-3. Waits 5 seconds for CARLA to initialise.
-4. Starts the **CARLA client module** (`CARLA_client_module.py`) — spawns the vehicle and sensors.
-5. Starts the **vehicle controls module** (`vehicle_controls_module.py`) — translates vehicle state into CAN frames and puts them on `vcan0`.
-
-To confirm the virtual CAN bus is active and producing traffic, run in a separate terminal:
+Num segundo terminal, com uma execução rodando:
 
 ```bash
 candump vcan0
 ```
 
-You should see CAN frames scrolling in real time. This will make you have three screens, one with the CARLA client, another with the vehicle controls and the third with the virtual CAN bus traffic, like in the following Figure:
+| ID | Mensagem | Ciclo | Conteúdo |
+|---|---|---|---|
+| 0x110 | VehicleSpeed | 10 ms | velocidade longitudinal (km/h) |
+| 0x111 | WheelSpeeds | 10 ms | velocidade das 4 rodas |
+| 0x120 | YawRate | 10 ms | taxa de guinada (°/s, positiva para a esquerda) |
+| 0x121 | Accel | 10 ms | aceleração longitudinal e lateral |
+| 0x130 | Steering | 10 ms | ângulo das rodas |
+| 0x140 | Pedals | 10 ms | acelerador, freio e freio de mão |
+| 0x150 | BodyStatus | 100 ms | marcha, ré e luzes |
 
-<p align="center">
-  <img src="images/carla_simulator_canbus.png" alt="CARLA simulator alongside candump CAN traffic">
-</p>
+Todas trazem um contador de 0 a 14, como no perfil P01 do AUTOSAR E2E. O layout completo está em [`ncap/dbc/veiculo.dbc`](ncap/dbc/veiculo.dbc). Os sinais seguem a convenção ISO 8855 (x para a frente, y para a esquerda), e não a do CARLA.
 
-You can watch the same demonstration in the following video:
-
-<p align="center">
-  <a href="https://drive.google.com/file/d/1sZbRr9sYt1WdMqbtDC2ODVSbmgY1scZO/view">
-    ▶ Watch: Keyboard-controlled vehicle driving with live CAN traffic on vcan0
-  </a>
-</p>
-
-When you are done, tear everything down cleanly:
+### 4. Rodar o teste CCRs
 
 ```bash
+python -m ncap.run --cenario ccrs --velocidade 50
+```
+
+O carro acelera até 50 km/h com um piloto automático de velocidade, mantém a velocidade e segue na direção de um carro parado na mesma faixa. O avaliador confere as tolerâncias do protocolo a partir do T0 (tempo até a colisão de 4 s) e dá o veredito.
+
+**Resultado esperado hoje: `reprovado`** (código de saída 7), com batida em velocidade cheia, porque ainda não há ECU de AEB.
+
+Velocidades válidas: de 10 a 80 km/h (§8.2.2.1 do protocolo).
+
+### 5. Conferir a repetibilidade
+
+```bash
+python -m ncap.repeticoes --velocidade 50 --n 5
+```
+
+Roda o CCRs 5 vezes, cada uma num processo novo, e confere se o veredito, a velocidade de impacto e o passo do impacto se repetem. O resultado vai para `validacao/evidencias/etapa-3/`.
+
+### 6. Descer o ambiente
+
+```bash
+./ncap/down_ncap.sh
+```
+
+Interrompe o `ncap.run`, se estiver rodando (a limpeza dele devolve o servidor ao estado original), encerra o servidor e apaga os barramentos.
+
+---
+
+## Códigos de saída do `ncap.run`
+
+| Código | Significado | O que fazer |
+|---|---|---|
+| 0 | OK (no CCRs: **aprovado**) | — |
+| 7 | CCRs **reprovado** (houve contato com o alvo) | Esperado enquanto não houver ECU |
+| 8 | CCRs **inválido** (tolerância do protocolo violada, T0 não alcançado etc.) | Veja os motivos no relatório |
+| 3 | O servidor já estava em modo síncrono | Outro cliente está rodando ou uma sessão travou: `./ncap/down_ncap.sh` e `./ncap/up_ncap.sh` |
+| 4 | Barramento CAN indisponível | `vcan0`/`vcan2` não existem: rode `./ncap/up_ncap.sh` |
+| 9 | Servidor em outro mapa | Suba pelo `up_ncap.sh`, que já abre no Town04 (trocar de mapa com o servidor no ar derruba o CARLA 0.9.15) |
+| 5 / 6 | Sem reta suficiente / colisão inesperada no cenário de medição | Veja o relatório |
+| 130 | Interrompido (Ctrl+C), depois da limpeza | — |
+
+Com `--json arquivo.json`, o relatório completo vai para um arquivo: estatísticas do passo, estado da máquina (tomada ou bateria, perfil de energia), velocidades e veredito.
+
+---
+
+## Checagem de desempenho (opcional)
+
+Só é necessária numa máquina bem diferente da de referência, ou se o relatório de uma execução mostrar o p99 acima de 7 ms.
+
+```bash
+python -m ncap.medir_desempenho
+```
+
+Leva cerca de 2 minutos: 4 medições (carro parado e andando, com e sem relógio real). Deixe o notebook **na tomada** e feche programas pesados. A regra aplicada é:
+- **p99 abaixo de 7 ms:** passo de 10 ms (o padrão);
+- **p99 abaixo de 14 ms:** use passo de 20 ms, passando `--passo 0.02` ao `ncap.run`;
+- **acima disso:** a máquina não sustenta o teste em tempo real.
+
+A folga de cerca de 30% fica reservada para a ponte CAN e para a ECU das próximas etapas.
+
+---
+
+## Ambiente completo do Yes, CARLA CAN (com janela)
+
+Para dirigir o carro pelo teclado, ver o tráfego CAN na tela ou rodar os experimentos de ataque e defesa do projeto original, use o ambiente completo:
+
+```bash
+./1_up_environment.sh --map Town04     # aperte Enter na pausa
 ./2_down_environment.sh
 ```
 
-The script stops the vehicle controls module, then the CARLA client module (waiting up to 10 seconds for a clean exit before force-killing), then the CARLA server, and finally removes `vcan0` and unloads the `vcan` kernel module.
+Os testes NCAP rodam **sem renderização** de propósito: com a renderização ligada, o `tick` passa de ~1,3 ms para ~20 ms no p99, o dobro do passo de 10 ms.
 
-You should see an output like the following, meaning that the environment was properly brought down:
+> **Nunca deixe os dois ambientes no ar ao mesmo tempo.** O `up_ncap.sh` recusa subir se o ambiente completo estiver rodando, e o `down_ncap.sh` recusa descer no lugar do `2_down_environment.sh`.
 
-```bash
-Stopping vehicle controls module...
-vehicle_controls_module (PID 10272 10291) stopped.
-Stopping CARLA client module...
-Waiting for CARLA_client_module (PID 10271 10292) to exit...
-CARLA_client_module (PID 10271 10292) stopped.
-Stopping CARLA simulator...
-CARLA (PID 10158 10169) stopped.
-FUnixPlatformMisc::RequestExitWithStatus
-FUnixPlatformMisc::RequestExit
-Bringing virtual CAN bus down...
-Environment is down!
-```
+Teclas na janela do CARLA:
+
+| Tecla | Função |
+|---|---|
+| F1 / F2 / F3 | Painel de informações / tráfego CAN / miniatura da câmera: 100% → 75% → 50% → oculto |
+| F4 | Campo de visão da câmera: 90° → 110° → 130° |
+| TAB | Troca a posição da câmera (inclui uma de perseguição mais afastada) |
+| M | Pausa a transmissão da câmera pela rede AVTP |
+| G | Liga e desliga o radar do CARLA |
+| H | Ajuda com todas as teclas |
+
+Tamanho das janelas: `CARLA_WIN_SCALE` (padrão 0.85) e `CONTROLS_WIN_SCALE` (padrão 0.35), relativos ao monitor principal. Com mais de um monitor, `CARLA_WIN_DISPLAY` e `CONTROLS_WIN_DISPLAY` escolhem onde cada janela abre. Exemplo: `CARLA_WIN_SCALE=0.6 ./1_up_environment.sh --map Town04`.
+
+O vídeo da câmera pela rede AVTP (receiver) e os experimentos de ataque e IDS estão documentados no [README original do Yes, CARLA CAN](https://github.com/luigiluz/yes-carla-can#readme).
 
 ---
 
-# Experiments
-
-For all the following experiments below, the environment must already be up (`1_up_environment.sh` has been run). Each experiment is independent and can be stopped at any time with `Ctrl+C`.
-
-## Experiment #0 - Defining network messages and transmission periods
-
-We use the industry-standard CAN Database (DBC) file to specify the message parameters and transmission periods. We provide a ready-to-use DBC file at [`data/carla.dbc`](data/carla.dbc). Running the platform as-is will use this pre-configured DBC file.
-
-A preview of the [`data/carla.dbc`](data/carla.dbc) is shown down below. In it, we define the messages' CAN IDs, signals sizes and lengths, scales and offsets, and minimum and maximum values. We use a DBC attribute to define the custom attribute "GenMsgCycleTime", which sets the transmission period of each message. For more information on DBC file syntax, see [CSS Electronics — CAN DBC File Explained](https://www.csselectronics.com/pages/can-dbc-file-database-intro).
-
-
-```text
-VERSION "1.0"
-...
-BU_: ECU
-
-BO_ 1536 THROTTLE: 4 ECU
- SG_ THROTTLE_signal : 0|8@1+ (1,0) [0|255] ""  ECU
-
-BO_ 1537 BRAKE: 4 ECU
- SG_ BRAKE_signal : 0|8@1+ (1,0) [0|255] ""  ECU
-
-BO_ 1538 STEER: 4 ECU
- SG_ STEER_signal : 0|8@1+ (1,0) [0|255] ""  ECU
-...
-
-BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
-
-BA_DEF_DEF_ "GenMsgCycleTime" 0;
-
-BA_ "GenMsgCycleTime" BO_ 1536 100;
-BA_ "GenMsgCycleTime" BO_ 1537 100;
-BA_ "GenMsgCycleTime" BO_ 1538 100;
-...
-```
-
-**Note:** For more details on how to create custom DBC files, refer to the [Advanced usage - Customizing network messages and periods](#advanced-usage---customizing-network-messages-and-periods) section.
-
-The following experiments consider the usage of the default [`data/carla.dbc`](data/carla.dbc) file.
-
-## Experiment #1 — Hand brake spoofing attack
-
-As part of the cybersecurity experimentation, we provide a ready-to-use cyberattacks module. This module needs the same dependencies installed in the conda environment, so be sure to use it within the environment. To see the available attacks, run the following command:
+## Testes e validação
 
 ```bash
-conda run --no-capture-output -n n4s_env python3 cyberattacks_module.py --help
+python -m pytest tests/              # testes sem o CARLA (segundos)
+python -m pytest -m carla tests/     # testes com o servidor do CARLA no ar
+bash validacao/etapa-3.sh            # validação completa de uma etapa
 ```
 
-The output should look like the following:
-```bash
-CAN network attacks CLI
-usage: cyberattacks_module.py [-h]
-                              [--feature {hand_brake,doors,reverse,high_beam,internal_lights,low_beam,fog_lights,lights_off,position_lights,left_blink,right_blink,fuzzy,denial_of_service}]
-                              [--period PERIOD]
-
-Perform CAN network attacks.
-
-optional arguments:
-  -h, --help            show this help message and exit
-  --feature {hand_brake,doors,reverse,high_beam,internal_lights,low_beam,fog_lights,lights_off,position_lights,left_blink,right_blink,fuzzy,denial_of_service}
-                        Feature to attack
-  --period PERIOD       Period between messages in seconds
-```
-
-This lists all available attacks. Attacks that correspond directly to a vehicle function (e.g., `hand_brake`, `doors`) are spoofing attacks targeting those features. You also need to specify `--period`, which defines the time interval between attack messages sent onto the virtual CAN network.
-
-To perform the `hand_brake` spoofing attack, run the following command:
-
-```bash
-conda run --no-capture-output -n n4s_env python3 cyberattacks_module.py --feature hand_brake --period 0.001
-```
-
-This floods the bus with messages on CAN ID `0x604` (per the default DBC file), keeping the hand brake permanently activated in the CARLA client window, as shown below. As a result, the vehicle cannot move even if you press the throttle.
-
-<p align="center">
-  <img src="images/carla_hand_brake_spoofing_attack.png" alt="Hand brake spoofing attack in CARLA">
-</p>
-
-You can also see the practical effect of the hand_brake attack in the simulated vehicle in the following video:
-
-<p align="center">
-  <a href="https://drive.google.com/file/d/1Ps3my8ZaApw0_7h0mjAC8QWvaetcpGek/view">
-    ▶ Watch: Hand brake spoofing attack demo
-  </a>
-</p>
-
-**Note:** To stop the attack, press `Ctrl+C` in the terminal where the command is running.
-
-## Experiment #2 — Fuzzy attack
-
-Another available attack is the fuzzy attack, which consists of sending random valid messages at arbitrary intervals to trigger different vehicle functions. To conduct this attack, run the following command:
-
-```bash
-conda run --no-capture-output -n n4s_env python3 cyberattacks_module.py --feature fuzzy --period 0.05
-```
-
-As a result, various vehicle functions are triggered without any keyboard input. This attack is commonly used to discover vulnerabilities by mapping the effect of tampered messages across different CAN IDs. You can see the practical effect of the fuzzy attack in the video below:
-
-<p align="center">
-  <a href="https://drive.google.com/file/d/19_SIqONoN83gpm924XBQ9UwdElETfSZr/view">
-    ▶ Watch: Fuzzy attack demo
-  </a>
-</p>
-
-As shown in the video, once the attack starts, vehicle functions such as doors and lights are activated randomly.
-
-## Experiment #3 — Intrusion Detection System (IDS)
-
-The intrusion detection module is extensible. The currently available algorithm is a simple statistical IDS that flags messages whose inter-arrival period deviates from the baseline. To see how to use it, run the following command:
-
-```bash
-conda run --no-capture-output -n n4s_env python3 intrusion_detection_module.py --help
-```
-
-The following help output should appear:
-
-```bash
-Intrusion Detection System for CAN Bus
-usage: intrusion_detection_module.py [-h] --detector {id_time}
-
-Intrusion Detection System for CAN Bus
-
-optional arguments:
-  -h, --help            show this help message and exit
-  --detector {id_time}  Intrusion detection algorithm to use. Available options: id_time
-```
-
-To run the intrusion detection module with the available algorithm, open a separate terminal and run:
-
-```bash
-conda run --no-capture-output -n n4s_env python3 intrusion_detection_module.py --detector id_time
-```
-
-A log similar to the following will be printed periodically:
-
-```bash
-Regular messages: 455
-Total intrusions: {
-  "0x60d": 21,
-  "0x602": 19,
-  "0x603": 56,
-  "0x600": 27,
-  "0x606": 12,
-  "0x607": 14,
-  "0x60C": 3,
-  "0x601": 52,
-  "0x604": 30
-```
-
-This output shows the count of regular messages and detected intrusions per CAN ID. Note that this algorithm is intentionally simple and may produce false positives — users are encouraged to implement more sophisticated detection methods.
-
-The figure below shows the IDS output during the hand brake spoofing attack described in Claim #1:
-
-<p align="center">
-  <img src="images/carla_intrusion_detection_hand_brake_spoofing.png" alt="Intrusion detection while a hand brake spoofing attack is happening.">
-</p>
-
-You can also watch the previous example in runtime in the following video demo:
-
-<p align="center">
-  <a href="https://drive.google.com/file/d/1_fF2RybJRRsp1FVnU8YsbBOPj49_O76U/view">
-    ▶ Watch: Intrusion detection during hand brake spoofing attack.
-  </a>
-</p>
-
-You can also watch the IDS output during the fuzzy attack:
-
-<p align="center">
-  <a href="https://drive.google.com/file/d/1CyTvBQD580SP54hph-QrB7nAn1ug5aoF/view">
-    ▶ Watch: Intrusion detection during fuzzy attack.
-  </a>
-</p>
-
-## Experiment #4 — Collecting network traffic
-
-Beyond observing live traffic, another benefit of the virtual CAN bus is the ability to record traffic logs for further analysis. Using the built-in `can-utils` tooling, this is as simple as:
-
-```bash
-candump -l vcan0
-```
-
-This writes logs to a file named `candump-YYYY-MM-DD_HHMMSS.log`, as shown below:
-
-```bash
-cat candump-2026-03-28_133445.log
-(1774715685.861121) vcan0 606#00
-(1774715685.877301) vcan0 600#00000000
-(1774715685.877363) vcan0 601#00000000
-(1774715685.877398) vcan0 602#7F000000
-(1774715685.941147) vcan0 603#01
-(1774715685.941226) vcan0 604#00
-```
-
-Such logs can be used for traffic analysis and as training data for machine learning-based intrusion detection systems. As future work, we plan to generate automatically labeled captures to further support machine learning experiments.
-
-### Helper script for timed captures
-
-This repository also includes a small helper script that wraps `candump` and stops automatically after a fixed duration:
-
-```bash
-./collect_traffic_logs.py --duration 10 --filename session.log
-```
-
-By default, logs are captured from `vcan0` and saved under `traffic_logs/` (the folder is created automatically if it does not exist).
-
-If `--filename` is omitted, `candump` auto-generates a file name (for example, `candump-YYYY-MM-DD_HHMMSS.log`) inside `traffic_logs/`.
-
-You can choose a different CAN interface with `--interface`:
-
-```bash
-./collect_traffic_logs.py --duration 15 --filename can0_run.log --interface can0
-```
-
-# Advanced usage - Customizing network messages and periods
-
-The virtual CAN network is configured via a DBC file. You can change CAN IDs and transmission periods without touching any code, which is useful, for example, when evaluating how well a detection algorithm generalises to a different network configuration.
-
-## Supported messages and signals
-
-The platform currently supports a fixed set of messages. The DBC file must define **all required messages** (with the exact signal names listed below) for the platform to start. Optional messages may be omitted. Signal names must match exactly — the platform validates them at startup and exits with a clear error if they don't.
-
-| Message name | Signal name | Required | Default period | Description |
-|---|---|---|---|---|
-| `THROTTLE` | `THROTTLE_signal` | ✅ Yes | 100 ms | Throttle value (0–255, maps to 0–100%) |
-| `BRAKE` | `BRAKE_signal` | ✅ Yes | 100 ms | Brake value (0–255, maps to 0–100%) |
-| `STEER` | `STEER_signal` | ✅ Yes | 100 ms | Steering angle (0–255, maps to -100%–+100%) |
-| `REVERSE` | `REVERSE_signal` | ✅ Yes | 200 ms | Reverse gear active (0 = off, 1 = on) |
-| `HAND_BRAKE` | `HAND_BRAKE_signal` | ✅ Yes | 200 ms | Hand brake active (0 = off, 1 = on) |
-| `MANUAL_TRANSMISSION` | `MANUAL_TRANSMISSION_signal` | ✅ Yes | 500 ms | Manual gear shift enabled (0 = off, 1 = on) |
-| `GEAR` | `GEAR_signal` | ✅ Yes | 200 ms | Current gear value |
-| `DOORS` | `DOORS_signal` | ❌ Optional | event-driven | Door open/close toggle |
-| `GENERAL_LIGHTS` | `GENERAL_LIGHTS_signal` | ❌ Optional | event-driven | Light state bitmask (0–255) |
-
-> Messages marked as **Required** must be present in any custom DBC file or the platform will refuse to start.
-> Messages with **event-driven** period are sent only when the value changes, not periodically.
-
-## What you can customise
-
-While the message names and signal names are fixed by the platform, you are free to change:
-
-- **CAN IDs** — assign any arbitration ID to any message (e.g. change `THROTTLE` from `0x600` to `0x1A0`)
-- **Transmission periods** — change the `GenMsgCycleTime` attribute to alter how frequently each message is sent
-
-Changing CAN IDs and transmission periods is the primary way to experiment with network behaviour, such as bus load and arbitration.
-
-## Example: changing a CAN ID and transmission period
-
-The snippet below shows a minimal valid custom DBC that reassigns `THROTTLE` to CAN ID `0x100` and changes its period to 50 ms, while keeping all other messages unchanged:
-
-```text
-VERSION ""
-
-BU_: ECU
-
-BO_ 256 THROTTLE: 4 ECU
- SG_ THROTTLE_signal : 0|8@1+ (1,0) [0|255] ""  ECU
-
-... (remaining messages from data/carla.dbc) ...
-
-BA_DEF_ BO_  "GenMsgCycleTime" INT 0 10000;
-BA_DEF_DEF_  "GenMsgCycleTime" 0;
-
-BA_ "GenMsgCycleTime" BO_ 256 50;   ← THROTTLE now at 50 ms
-... (remaining cycle times) ...
-```
-
-Save it as e.g. `data/my_custom.dbc` and run:
-
-```bash
-./1_up_environment.sh --dbc data/my_custom.dbc
-```
-
-The platform will print a startup summary showing which messages were loaded and their scheduled periods:
-
-```
-[CAN] DBC loaded: data/my_custom.dbc
-[CAN] Periodic messages scheduled: BRAKE(100ms) GEAR(200ms) HAND_BRAKE(200ms) MANUAL_TRANSMISSION(500ms) REVERSE(200ms) STEER(100ms) THROTTLE(50ms)
-```
+Cada etapa tem um script `validacao/etapa-N.sh`. Ele roda as verificações automáticas e os **testes negativos**: a mesma verificação é repetida contra uma versão com defeito plantado ou contra o código anterior à etapa, e **tem que falhar**. Assim, um teste que passaria com o código errado é descoberto. Os scripts de ambiente (`up_ncap.sh`, `1_up` etc.) são testados num ambiente isolado, com `sudo`, `ip` e `pgrep` falsos: nada de verdade sobe ou é derrubado durante a validação.
 
 ---
 
-# Unit Tests
+## Problemas comuns
 
-The `tests/` directory contains a pytest suite that verifies the DBC validation rules and the CARLA↔CAN value encoding/decoding formulas. No CARLA server or CAN hardware is required — the SocketCAN bus is mocked and `carla` is replaced by a stub.
-
-Activate the conda environment and run:
-
-```bash
-conda activate n4s_env
-python -m pytest tests/ -v
-```
-
-Expected output:
-
-```
-25 passed in 0.13s
-```
+| Sintoma | Causa e solução |
+|---|---|
+| `conda: command not found` | `source ~/miniconda3/etc/profile.d/conda.sh && conda init bash`, depois feche e abra o terminal |
+| `ERRO: o ambiente conda 'n4s_env' não está ativo` | `conda activate n4s_env` |
+| Código 3 (servidor síncrono) | Uma execução anterior travou: `./ncap/down_ncap.sh && ./ncap/up_ncap.sh` |
+| Relatório com p99 alto ou passos acima de 10 ms | Servidor no ar há muito tempo ou notebook na bateria: reinicie o servidor e ligue o carregador |
+| `RTNETLINK answers: File exists` | Sobrou algo de outra sessão: rode o `down` do ambiente que estava no ar |
+| `modprobe vcan` falha | `sudo apt install linux-modules-extra-$(uname -r)` |
+| `candump vcan0 \| ...` com `timeout` não mostra nada | O `candump` guarda a saída no buffer; use `candump -n 2000 vcan0 \| awk '{print $2}' \| sort -u` |
+| Comando longo quebra ao colar | Cole numa linha só, sem `\` |
 
 ---
 
-# LICENSE
-
-This project is licensed under the MIT License.
+## Estrutura do `ncap/`
 
 ```
-MIT License
-
-Copyright (c) 2025 Luigi Luz
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+ncap/
+├── up_ncap.sh / down_ncap.sh   # sobe e desce o ambiente NCAP (servidor + vcan0 + vcan2)
+├── run.py                      # ponto de entrada: cenários parado, andando e ccrs
+├── ccrs.py                     # cenário CCRs: posiciona o alvo e avalia (Euro NCAP AEB C2C v4.3.1)
+├── piloto.py                   # piloto PI de velocidade com anti-windup
+├── ponte.py                    # estado do carro -> quadros CAN (veiculo.dbc)
+├── dbc/veiculo.dbc             # mensagens 0x110–0x150
+├── repeticoes.py               # repete o CCRs N vezes e confere o resultado
+├── medir_desempenho.py         # checagem de desempenho (opcional)
+├── config.py                   # todas as constantes; as escolhas nossas estão marcadas como PROPOSTA
+└── ...                         # estatísticas, relógio de tempo real, estado da máquina etc.
 ```
+
+Convenção do `config.py`: todo valor que vem do protocolo cita a seção (por exemplo, `§8.4.2`); todo valor que é escolha nossa está marcado como `PROPOSTA`.
+
+---
+
+## Créditos e licença
+
+- Base: [**Yes, CARLA CAN**](https://github.com/luigiluz/yes-carla-can), de Luigi Luz e colaboradores (SBRC 2026, Salão de Ferramentas), sob licença MIT. Ao usar este trabalho, cite também o artigo original.
+- Cenários: *Euro NCAP TEST PROTOCOL – AEB Car-to-Car systems*, versão 4.3.1 (fevereiro de 2024).
+- O DBC original do radar Continental ARS408 **não** está no repositório: é material da Continental. O emulador do radar (Etapa 4) vai usar um DBC próprio, só com as mensagens necessárias.
+- Licença: MIT (veja [LICENSE](LICENSE)).

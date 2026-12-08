@@ -11,6 +11,8 @@
 # A seção do CARLA roda só se o servidor responder em localhost:2000 e o vcan0
 # existir (EXIGIR_CARLA=1 transforma a ausência em falha). Ela inclui uma
 # execução --realtime com um único candump -ta e a análise dos períodos.
+# SEM_CARLA=1 pula essa seção (só para desenvolvimento e para a cópia no
+# validacao/fix-light-state.sh: não vale como validação da etapa).
 #
 # No fim, roda uma CÓPIA do validacao/etapa-1.sh (regressão), com as
 # evidências em validacao/evidencias/etapa-2/regressao-etapa-1/ (as da Etapa 1
@@ -141,7 +143,7 @@ mutante ncap/ponte.py "${WORK}/ponte_contador_15.py" \
     "            self.contadores[fid] = (c + 1) % (config.CONTADOR_MAX + 1)" "            self.contadores[fid] = (c + 1) % 16"
 # (o 15 nem codifica: o DBC declara [0|14] e o cantools estrito recusa)
 negativo_pytest "contador volta a 0 depois do 14 (mutante: chega a 15)" ponte_contador15 \
-    "test_contador_de_0_a_14_por_mensagem test_luzes_so_sao_lidas_quando_o_0x150_sai" tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_contador_15.py"
+    "test_contador_de_0_a_14_por_mensagem test_luzes_so_sao_lidas_a_cada_periodo_de_leitura test_luzes_repetem_o_ultimo_valor_e_mudanca_aparece_na_leitura_seguinte" tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_contador_15.py"
 mutante ncap/ponte.py "${WORK}/ponte_guinada.py" "    return -angular.z" "    return angular.z"
 negativo_pytest "guinada ISO (mutante: sem a inversão)" ponte_guinada \
     "test_guinada_iso_positiva_para_a_esquerda test_ego_virando_a_roda_de_fora_e_mais_rapida test_estado_do_ego_vira_quadros_iso" \
@@ -164,7 +166,7 @@ negativo_pytest "bitola em m (mutante: fica em cm)" ponte_bitola_cm \
 mutante ncap/ponte.py "${WORK}/ponte_agenda_todo_passo.py" \
     "    return j == 0 or (j * passo_us) // ciclo_us != ((j - 1) * passo_us) // ciclo_us" "    return True"
 negativo_pytest "0x150 a cada 100 ms (mutante: a cada passo)" ponte_agenda \
-    "test_agenda_10_e_100_ms_com_passo_de_10_ms test_agenda_72_ms_media_exata_em_1000_passos test_contador_de_0_a_14_por_mensagem test_luzes_so_sao_lidas_quando_o_0x150_sai" \
+    "test_agenda_10_e_100_ms_com_passo_de_10_ms test_agenda_72_ms_media_exata_em_1000_passos test_contador_de_0_a_14_por_mensagem test_luzes_so_sao_lidas_a_cada_periodo_de_leitura test_luzes_repetem_o_ultimo_valor_e_mudanca_aparece_na_leitura_seguinte" \
     tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_agenda_todo_passo.py"
 mutante ncap/ponte.py "${WORK}/ponte_agenda_round.py" \
     "    return j == 0 or (j * passo_us) // ciclo_us != ((j - 1) * passo_us) // ciclo_us" \
@@ -423,7 +425,9 @@ c = carla.Client("localhost", 2000); c.set_timeout(10)
 w = c.get_world(); s = w.get_settings()
 print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode, w.get_map().name.split("/")[-1])' 2>/dev/null
 }
-if porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
+if [[ "${SEM_CARLA:-0}" == 1 ]]; then
+    pulado "SEM_CARLA=1: a seção do CARLA não rodou (não vale como validação)"
+elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
     pgrep -af CarlaUE4-Linux-Shipping | grep -v pgrep > "${EVID}/servidor.txt"
     echo "servidor: $(cat "${EVID}/servidor.txt")"
     ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"

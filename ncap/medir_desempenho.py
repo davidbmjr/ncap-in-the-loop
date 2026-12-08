@@ -1,9 +1,11 @@
 """Medição das Etapas 1 e 2: 4 execuções do ncap/run.py, a regra do passo e o critério do laço.
 
 Uso:  python -m ncap.medir_desempenho [--passos 5000] [--passo 0.010] [--saida DIR] [--sem-ponte]
+                                     [--sem-radar]
 
 Roda {parado, andando} x {livre, tempo real}, com a ponte publicando o estado no
-vcan0 (Etapa 2), grava um JSON por execução e o relatório (relatorio.json +
+vcan0 (Etapa 2) e o radar emulado publicando a lista de objetos no vcan2 (Etapa 4),
+grava um JSON por execução e o relatório (relatorio.json +
 resumo.txt) em validacao/evidencias/etapa-2/.
   - Regra do passo (Etapa 1, PROPOSTA, config.REGRA_PASSO): o MAIOR p99 do tick.
     Se a regra der 20 ms e a medição foi com 10 ms, mede de novo com 20 ms e
@@ -30,6 +32,7 @@ import sys
 import carla
 
 from ncap import barramento, config, estatisticas, maquina, run
+from ncap import radar as radar_mod
 from ncap import servidor as servidor_local
 
 NENHUM_PASSO = 5
@@ -113,6 +116,28 @@ def custo_da_ponte(resultados):
                 nome, e["media_ms"] * 1e3, e["p99_ms"] * 1e3, e["max_ms"] * 1e3, e["n"]))
     linhas.append("  quadros %s | saturações %s | erros de envio %d" % (
         " ".join("%s:%d" % kv for kv in p["quadros"].items()), p["saturacoes"] or "nenhuma", p["erros_envio"]))
+    return linhas
+
+
+def custo_do_radar(resultados):
+    """Tempos do radar (leitura e codificação por ciclo, envio, cada get_*) da 1ª execução com radar, em µs."""
+    r = next((r for r in resultados if r.get("radar")), None)
+    if r is None:
+        return ["radar desligado (--sem-radar): sem custo a mostrar"]
+    rd = r["radar"]
+    linhas = ["custo do radar em %s (µs; média / p99 / máx; só nos passos em que ele publica):" % nome_execucao(r)]
+    for nome in ("leitura", "codificacao", "envio"):
+        e = rd.get(nome)
+        if e:
+            linhas.append("  %-22s %8.1f %8.1f %8.1f  (n=%d)" % (
+                nome, e["media_ms"] * 1e3, e["p99_ms"] * 1e3, e["max_ms"] * 1e3, e["n"]))
+    for nome, e in rd["getters"].items():
+        if e:
+            linhas.append("  %-22s %8.1f %8.1f %8.1f  (n=%d)" % (
+                nome, e["media_ms"] * 1e3, e["p99_ms"] * 1e3, e["max_ms"] * 1e3, e["n"]))
+    linhas.append("  quadros %s | ciclos %d | até %d objetos | saturações %s | erros de envio %d" % (
+        " ".join("%s:%d" % kv for kv in rd["quadros"].items()), rd["ciclos_objetos"], rd["objetos_max"],
+        rd["saturacoes"] or "nenhuma", rd["erros_envio"]))
     return linhas
 
 
@@ -202,6 +227,7 @@ def texto_resumo(rel):
             linhas += ["", "laço completo (envio + tick + leitura + codificação; ponte = laço − tick; ms):"]
             linhas += tabela_laco(medicao["resultados"])
             linhas += custo_da_ponte(medicao["resultados"])
+            linhas += custo_do_radar(medicao["resultados"])
     d = rel["decisao"]
     linhas += ["", "regra (PROPOSTA): %s; senão parar e decidir." % regra]
     if d["passo_escolhido_s"] is None:
@@ -216,7 +242,8 @@ def texto_resumo(rel):
     return "\n".join(linhas) + "\n"
 
 
-def medir(client, passo, passos, saida, log, bus=None, sem_ponte=False, renderizacao="desligar"):
+def medir(client, passo, passos, saida, log, bus=None, sem_ponte=False, renderizacao="desligar",
+          bus_radar=None, sem_radar=False):
     resultados = []
     for cenario, tempo_real in COMBINACOES:
         argv = ["--cenario", cenario, "--passos", str(passos), "--passo", str(passo),
@@ -225,7 +252,9 @@ def medir(client, passo, passos, saida, log, bus=None, sem_ponte=False, renderiz
             argv.append("--realtime")
         if sem_ponte:
             argv.append("--sem-ponte")
-        r = run.executar(client, run.argumentos(argv), log=log, bus=bus)
+        if sem_radar:
+            argv.append("--sem-radar")
+        r = run.executar(client, run.argumentos(argv), log=log, bus=bus, bus_radar=bus_radar)
         r["maquina_execucao"] = r.pop("maquina")
         r["criterio_laco"] = estatisticas.avaliar_laco(r)
         with open(os.path.join(saida, "desempenho_%s.json" % nome_execucao(r)), "w", encoding="utf-8") as f:
@@ -241,6 +270,7 @@ def argumentos(argv=None):
     p.add_argument("--passo", type=float, default=config.PASSO_S)
     p.add_argument("--saida", default=config.EVIDENCIAS_ETAPA_2)
     p.add_argument("--sem-ponte", action="store_true", help="mede sem publicar no CAN (como na Etapa 1)")
+    p.add_argument("--sem-radar", action="store_true", help="mede sem o radar emulado no vcan2 (Etapa 4)")
     p.add_argument("--bus", choices=barramento.opcoes(), default=config.BUS_PADRAO)
     p.add_argument("--renderizacao", choices=("desligar", "manter"), default="desligar",
                    help="repassado ao run.py (Etapa 3: medir os dois modos)")
@@ -262,6 +292,9 @@ def main(argv=None):
         print("ERRO: barramento %s indisponível (%s)" % (op.bus, erro), file=sys.stderr)
         return run.BUS_INDISPONIVEL
     try:
+        if not op.sem_radar and not radar_mod.dbc_existe():
+            print("ERRO: %s" % radar_mod.mensagem_dbc_ausente(), file=sys.stderr)
+            return run.RADAR_DBC_AUSENTE
         client = carla.Client(op.host, op.porta)
         client.set_timeout(config.TIMEOUT_S)
         inicio = maquina.estado()
@@ -271,13 +304,14 @@ def main(argv=None):
         for aviso in processo["avisos"]:
             print("AVISO (servidor): %s" % aviso)
         print("máquina: %s" % maquina.descrever(inicio))
-        bus = barramentos.get("veiculo")
-        medicoes = [medir(client, op.passo, op.passos, op.saida, print, bus, op.sem_ponte, op.renderizacao)]
+        bus, bus_radar = barramentos.get("veiculo"), barramentos.get("radar")
+        medicoes = [medir(client, op.passo, op.passos, op.saida, print, bus, op.sem_ponte, op.renderizacao,
+                          bus_radar, op.sem_radar)]
         escolhido = medicoes[0]["decisao"]["passo_escolhido_s"]
         if escolhido is not None and escolhido > op.passo:
             print("a regra pede %.0f ms: medindo de novo com esse passo..." % (escolhido * 1000))
             medicoes.append(medir(client, escolhido, op.passos, op.saida, print, bus, op.sem_ponte,
-                                     op.renderizacao))
+                                     op.renderizacao, bus_radar, op.sem_radar))
         fim = maquina.estado()
         uso_fim = servidor_local.estado(op.host, op.porta).get("uso")
     except run.ServidorSincrono as erro:

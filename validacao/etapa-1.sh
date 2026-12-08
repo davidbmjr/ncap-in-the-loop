@@ -598,6 +598,6 @@ else
 fi
 
 echo
-if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/etapa-1/)"
-else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/etapa-1/)"; fi
+if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em ${EVID#"${REPO}/"}/)"
+else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em ${EVID#"${REPO}/"}/)"; fi
 exit $(( FALHAS > 0 ? 1 : 0 ))

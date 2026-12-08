@@ -311,6 +311,10 @@ chk_down_pkill_ffplay() { # depois do kill do receiver, o 2_down fecha o ffplay 
     b=$(grep -nF "sudo pkill -f AVTP Live Strea" "${log}" | head -1 | cut -d: -f1)
     [[ -n "${a}" && -n "${b}" && ${b} -gt ${a} ]]
 }
+chk_pytest_kctrl() { # KEYBOARD_CONTROL TAG: o KeyboardControl não abre barramento CAN
+    KCTRL_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_keyboard_control_can.py -v \
+        > "${EVID}/pytest_kctrl_$2.txt" 2>&1
+}
 chk_pytest_sigterm() { # CCM VCM TAG: SIGTERM repetido e limpeza protegida do cliente
     CCM_PATH="$1" VCM_PATH="$2" "${PY}" -B -m pytest -p no:cacheprovider tests/test_sigterm.py -v \
         > "${EVID}/pytest_sigterm_$3.txt" 2>&1
@@ -336,6 +340,10 @@ negativo "SIGTERM idempotente e finally protegido (contra ${REF_SIGTERM})" \
     chk_pytest_sigterm "${WORK}/ccm_antes_sigterm.py" "${WORK}/vcm_antes_sigterm.py" antes_sigterm
 MSG_FFPLAY='fix: receiver fecha o ffplay no SIGTERM'
 REF_FFPLAY=$(versao_antes "${MSG_FFPLAY}" avtp_network/receiver.py "${WORK}/receiver_antes_ffplay.py")
+MSG_KCTRL='fix: KeyboardControl abria um barramento CAN que nunca usava nem fechava'
+REF_KCTRL=$(versao_antes "${MSG_KCTRL}" gui/keyboard_control.py "${WORK}/kctrl_antes.py")
+esperar "KeyboardControl não abre um barramento CAN próprio" chk_pytest_kctrl "${REPO}/gui/keyboard_control.py" novo
+negativo "KeyboardControl sem barramento próprio (contra ${REF_KCTRL})" chk_pytest_kctrl "${WORK}/kctrl_antes.py" antes_kctrl
 esperar "receiver trata SIGTERM e fecha o ffplay (close) uma vez" chk_pytest_receiver "${REPO}/avtp_network/receiver.py" novo
 negativo "receiver trata SIGTERM (contra ${REF_FFPLAY})" chk_pytest_receiver "${WORK}/receiver_antes_ffplay.py" antes_ffplay
 

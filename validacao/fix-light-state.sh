@@ -7,6 +7,10 @@
 # 1. pytest tests/ (sem CARLA) e dois mutantes da ponte, que TÊM que falhar nos
 #    testes das luzes: "lê em todo 0x150" (o comportamento da Etapa 2) e "nunca
 #    lê de novo depois da 1ª leitura".
+# 1b. Cópia do etapa-2.sh (SEM_CARLA=1 SEM_REGRESSAO=1), com as evidências em
+#    validacao/evidencias/fix-light-state/regressao-etapa-2/: os negativos da
+#    ponte citam os testes das luzes nas listas de falhas esperadas (foi o que
+#    escapou na 1ª versão deste fix). Precisa do n4s_env ativo (up_ncap no sandbox).
 # 2. Com o servidor (RODE NUM SERVIDOR RECÉM-INICIADO): a D1 "depois"
 #    (medir_desempenho, ponte + radar) em validacao/evidencias/fix-light-state/depois/
 #    e a comparação com as duas D1 da Etapa 4 (referências; não se mede o "antes").
@@ -47,6 +51,10 @@ PY="${PYTHON:-${CONDA_PREFIX:-}/bin/python}"
 PY_VER="$("${PY}" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)"
 if [[ "${PY_VER}" != "3.9" && "${PY_VER}" != "3.10" ]]; then
     echo "[FALHA] Python ${PY_VER:-desconhecido} em ${PY}: ative o n4s_env (conda activate n4s_env)"
+    exit 2
+fi
+if [[ "${CONDA_DEFAULT_ENV:-}" != "n4s_env" ]]; then
+    echo "[FALHA] conda ativo: '${CONDA_DEFAULT_ENV:-nenhum}'. A cópia do etapa-2.sh (up_ncap no sandbox) precisa do n4s_env."
     exit 2
 fi
 echo "Python: ${PY} ($("${PY}" --version 2>&1))"
@@ -107,6 +115,20 @@ mutante ncap/config.py "${WORK}/config_sem_proposta.py" \
     '# PROPOSTA: 1 s; uma mudança nas luzes' '# 1 s; uma mudança nas luzes'
 negativo_pytest "PERIODO_LEITURA_LUZES_MS marcado como PROPOSTA (mutante: sem a marca)" config_sem_proposta \
     "test_escolhas_nossas_estao_marcadas_como_proposta" tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
+
+# =============================================================================
+echo; echo "== 1b. cópia do etapa-2.sh (SEM_CARLA=1, SEM_REGRESSAO=1) em fix-light-state/regressao-etapa-2/"
+REG="${EVID}/regressao-etapa-2"; rm -rf "${REG}"; mkdir -p "${REG}"
+sed -e "s|^REPO=.*|REPO=\"${REPO}\"|" -e "s|^EVID=.*|EVID=\"${REG}\"|" validacao/etapa-2.sh > "${WORK}/etapa-2-regressao.sh"
+if grep -q "^EVID=\"${REG}\"" "${WORK}/etapa-2-regressao.sh"; then
+    SEM_CARLA=1 SEM_REGRESSAO=1 bash "${WORK}/etapa-2-regressao.sh" > "${REG}/terminal.txt" 2>&1
+    RC_E=$?
+    grep -E "^\[FALHA\]|^== RESULTADO" "${REG}/resumo_validacao.txt" 2>/dev/null
+    echo "  $(grep -c '^\[OK\]' "${REG}/resumo_validacao.txt") [OK], $(grep -c '^\[FALHA\]' "${REG}/resumo_validacao.txt") [FALHA], $(grep -c '^\[PULADO\]' "${REG}/resumo_validacao.txt") [PULADO]"
+    esperar "etapa-2.sh (sem CARLA) termina com código 0 (rc=${RC_E})" test "${RC_E}" -eq 0
+else
+    falha "não consegui redirecionar as evidências da cópia do etapa-2.sh"
+fi
 
 # =============================================================================
 echo; echo "== 2. D1 'depois' com o servidor (localhost:2000, vcan0, vcan2)"

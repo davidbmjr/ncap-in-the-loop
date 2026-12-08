@@ -1,18 +1,22 @@
-"""Medição da Etapa 1: 4 execuções do ncap/run.py e a decisão do passo.
+"""Medição das Etapas 1 e 2: 4 execuções do ncap/run.py, a regra do passo e o critério do laço.
 
-Uso:  python -m ncap.medir_desempenho [--passos 1000] [--passo 0.010] [--saida DIR]
+Uso:  python -m ncap.medir_desempenho [--passos 5000] [--passo 0.010] [--saida DIR] [--sem-ponte]
 
-Roda {parado, andando} x {livre, tempo real}, grava um JSON por execução e o
-relatório (relatorio.json + resumo.txt) em validacao/evidencias/etapa-1/.
-A regra do passo (PROPOSTA, config.REGRA_PASSO) usa o MAIOR p99 das execuções.
-Se a regra der 20 ms e a medição foi com 10 ms, mede de novo com 20 ms e decide
-por essa segunda medição.
+Roda {parado, andando} x {livre, tempo real}, com a ponte publicando o estado no
+vcan0 (Etapa 2), grava um JSON por execução e o relatório (relatorio.json +
+resumo.txt) em validacao/evidencias/etapa-2/.
+  - Regra do passo (Etapa 1, PROPOSTA, config.REGRA_PASSO): o MAIOR p99 do tick.
+    Se a regra der 20 ms e a medição foi com 10 ms, mede de novo com 20 ms e
+    decide por essa segunda medição.
+  - Critério do laço (Etapa 2, PROPOSTA, config.CRITERIO_LACO): em CADA execução,
+    p99, laços acima do passo, máximo e, no tempo real, overruns e atraso máximo.
+    Vale para o laço SEM a ECU; repetir na Etapa 6, com a espera pelo 0x0A0.
 
 O estado de energia da máquina (tomada/bateria, governor, EPP, perfil) é lido
 no início e no fim; se mudou no meio, o resumo avisa.
 
-Códigos de saída: 0 passo escolhido; 5 nenhum passo cabe (parar e decidir);
-os demais como no ncap/run.py.
+Códigos de saída: 0 passo escolhido e critério do laço cumprido; 5 nenhum passo
+cabe ou o laço não cabe (parar e decidir); os demais como no ncap/run.py.
 """
 import argparse
 import datetime
@@ -73,10 +77,74 @@ def tabela(resultados):
     return linhas
 
 
+def tabela_laco(resultados):
+    """Laço completo, tick e o que a ponte soma (laço − tick), em ms."""
+    linhas = ["%-26s %9s %9s %9s %9s %8s %11s %11s" % (
+        "execução", "tick p99", "laço méd", "laço p99", "laço máx", "> passo", "ponte p99", "ponte máx")]
+    for r in resultados:
+        t, l, d = r["tick"], r["laco"], r["laco_menos_tick"]
+        linhas.append("%-26s %9.2f %9.2f %9.2f %9.2f %8d %11.3f %11.3f" % (
+            nome_execucao(r), t["p99_ms"], l["media_ms"], l["p99_ms"], l["max_ms"], r["laco_acima_do_passo"],
+            d["p99_ms"], d["max_ms"]))
+    return linhas
+
+
+def custo_da_ponte(resultados):
+    """Tempos da ponte (leitura, codificação, envio e cada get_*) da 1ª execução com ponte, em µs."""
+    r = next((r for r in resultados if r.get("ponte")), None)
+    if r is None:
+        return ["ponte desligada (--sem-ponte): sem custo a mostrar"]
+    p = r["ponte"]
+    linhas = ["custo da ponte em %s (µs; média / p99 / máx):" % nome_execucao(r)]
+    for nome in ("leitura", "codificacao", "envio"):
+        e = p[nome]
+        linhas.append("  %-22s %8.1f %8.1f %8.1f" % (nome, e["media_ms"] * 1e3, e["p99_ms"] * 1e3, e["max_ms"] * 1e3))
+    for nome, e in p["getters"].items():
+        if e:
+            linhas.append("  %-22s %8.1f %8.1f %8.1f  (n=%d)" % (
+                nome, e["media_ms"] * 1e3, e["p99_ms"] * 1e3, e["max_ms"] * 1e3, e["n"]))
+    linhas.append("  quadros %s | saturações %s | erros de envio %d" % (
+        " ".join("%s:%d" % kv for kv in p["quadros"].items()), p["saturacoes"] or "nenhuma", p["erros_envio"]))
+    return linhas
+
+
+def criterio_laco(resultados, criterio=None):
+    """Critério do laço em cada execução; ok só se todas passarem."""
+    por_execucao = {nome_execucao(r): estatisticas.avaliar_laco(r, criterio) for r in resultados}
+    return {"execucoes": por_execucao, "ok": all(a["ok"] for a in por_execucao.values())}
+
+
+def texto_criterio(rel):
+    c = rel["criterio_laco"]
+    lim = rel["criterio_laco_limites"]
+    passo_ms = rel["decisao"].get("passo_medido_s", rel["medicoes"][-1]["passo_s"]) * 1000.0
+    linhas = ["", "critério do laço (PROPOSTA, Etapa 2 D1; laço SEM a ECU, repetir na Etapa 6): "
+              "p99 < %.0f ms; > passo <= %.1f%%; máx < %.0f ms; no tempo real, overruns <= %.1f%% e "
+              "atraso máx < %.0f ms" % (lim["p99_max_s"] * 1000, lim["fracao_acima_do_passo_max"] * 100,
+                                        lim["max_em_passos"] * passo_ms, lim["fracao_overruns_max"] * 100,
+                                        lim["atraso_max_em_passos"] * passo_ms)]
+    for nome, a in c["execucoes"].items():
+        partes = ["%s %s/%s %s" % (item, _num(v["valor"]), _num(v["limite"]), "ok" if v["ok"] else "REPROVADO")
+                  for item, v in a["itens"].items()]
+        linhas.append("  %-26s %s" % (nome, " | ".join(partes)))
+    if c["ok"] and rel["decisao"]["passo_escolhido_s"] is not None:
+        linhas.append("LAÇO: passo de %.0f ms confirmado (critério do laço cumprido em todas as execuções)."
+                      % (rel["decisao"]["passo_escolhido_s"] * 1000))
+    else:
+        fora = ["%s: %s" % (nome, ", ".join(k for k, v in a["itens"].items() if not v["ok"]))
+                for nome, a in c["execucoes"].items() if not a["ok"]]
+        linhas.append("LAÇO NÃO CABE: %s. Parar e decidir com o grupo." % ("; ".join(fora) or "nenhum passo cabe"))
+    return linhas
+
+
+def _num(v):
+    return "%d" % v if isinstance(v, int) else "%.2f" % v
+
+
 def texto_resumo(rel):
     regra = ", ".join("p99 < %.0f ms -> %.0f ms" % (lim * 1000, p * 1000) for lim, p in rel["regra_passo"])
     linhas = [
-        "Etapa 1 — desempenho do tick (ncap/medir_desempenho.py)",
+        "Etapas 1 e 2 — desempenho do tick e do laço com a ponte CAN (ncap/medir_desempenho.py)",
         "data: %s" % rel["data"],
         "mapa: %s | passos por execução: %d (os %d primeiros fora das estatísticas) | servidor %s"
         % (rel["mapa"], rel["passos"], rel["aquecimento"], rel["servidor"]),
@@ -97,6 +165,10 @@ def texto_resumo(rel):
         linhas += tabela(medicao["resultados"])
         d = medicao["decisao"]
         linhas.append("pior p99: %.2f ms (%s)" % (d["p99_pior_ms"], d["execucao_pior"]))
+        if all(r.get("laco") and r.get("laco_menos_tick") for r in medicao["resultados"]):
+            linhas += ["", "laço completo (envio + tick + leitura + codificação; ponte = laço − tick; ms):"]
+            linhas += tabela_laco(medicao["resultados"])
+            linhas += custo_da_ponte(medicao["resultados"])
     d = rel["decisao"]
     linhas += ["", "regra (PROPOSTA): %s; senão parar e decidir." % regra]
     if d["passo_escolhido_s"] is None:
@@ -104,17 +176,22 @@ def texto_resumo(rel):
     else:
         linhas.append("DECISÃO: passo de %.0f ms (pior p99 %.2f ms, média %.2f ms)."
                       % (d["passo_escolhido_s"] * 1000, d["p99_pior_ms"], d["media_pior_ms"]))
+    if rel.get("criterio_laco"):
+        linhas += texto_criterio(rel)
     return "\n".join(linhas) + "\n"
 
 
-def medir(client, passo, passos, saida, log):
+def medir(client, passo, passos, saida, log, bus=None, sem_ponte=False):
     resultados = []
     for cenario, tempo_real in COMBINACOES:
         argv = ["--cenario", cenario, "--passos", str(passos), "--passo", str(passo)]
         if tempo_real:
             argv.append("--realtime")
-        r = run.executar(client, run.argumentos(argv), log=log)
+        if sem_ponte:
+            argv.append("--sem-ponte")
+        r = run.executar(client, run.argumentos(argv), log=log, bus=bus)
         r["maquina_execucao"] = r.pop("maquina")
+        r["criterio_laco"] = estatisticas.avaliar_laco(r)
         with open(os.path.join(saida, "desempenho_%s.json" % nome_execucao(r)), "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=1)
         log(run.descrever(r))
@@ -126,7 +203,8 @@ def argumentos(argv=None):
     p = argparse.ArgumentParser(prog="python -m ncap.medir_desempenho", description=__doc__.split("\n")[0])
     p.add_argument("--passos", type=int, default=config.PASSOS_MEDICAO)
     p.add_argument("--passo", type=float, default=config.PASSO_S)
-    p.add_argument("--saida", default=config.EVIDENCIAS_ETAPA_1)
+    p.add_argument("--saida", default=config.EVIDENCIAS_ETAPA_2)
+    p.add_argument("--sem-ponte", action="store_true", help="mede sem publicar no CAN (como na Etapa 1)")
     p.add_argument("--bus", choices=barramento.opcoes(), default=config.BUS_PADRAO)
     p.add_argument("--host", default=config.HOST)
     p.add_argument("--porta", type=int, default=config.PORTA)
@@ -154,11 +232,12 @@ def main(argv=None):
         for aviso in processo["avisos"]:
             print("AVISO (servidor): %s" % aviso)
         print("máquina: %s" % maquina.descrever(inicio))
-        medicoes = [medir(client, op.passo, op.passos, op.saida, print)]
+        bus = barramentos.get("veiculo")
+        medicoes = [medir(client, op.passo, op.passos, op.saida, print, bus, op.sem_ponte)]
         escolhido = medicoes[0]["decisao"]["passo_escolhido_s"]
         if escolhido is not None and escolhido > op.passo:
             print("a regra pede %.0f ms: medindo de novo com esse passo..." % (escolhido * 1000))
-            medicoes.append(medir(client, escolhido, op.passos, op.saida, print))
+            medicoes.append(medir(client, escolhido, op.passos, op.saida, print, bus, op.sem_ponte))
         fim = maquina.estado()
     except run.ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
@@ -185,9 +264,12 @@ def main(argv=None):
         "maquina": {"inicio": inicio, "fim": fim, "mudancas": maquina.mudancas(inicio, fim)},
         "medicoes": [{"passo_s": m["passo_s"], "decisao": m["decisao"],
                       "execucoes": [nome_execucao(r) for r in m["resultados"]],
-                      "resultados": [{k: v for k, v in r.items() if k != "amostras_ms"} for r in m["resultados"]]}
+                      "resultados": [{k: v for k, v in r.items() if k not in ("amostras_ms", "amostras_laco_ms")}
+                                     for r in m["resultados"]]}
                      for m in medicoes],
-        "decisao": decisao,
+        "decisao": dict(decisao, passo_medido_s=medicoes[-1]["passo_s"]),
+        "criterio_laco_limites": dict(config.CRITERIO_LACO),
+        "criterio_laco": criterio_laco(medicoes[-1]["resultados"]),
     }
     with open(os.path.join(op.saida, "relatorio.json"), "w", encoding="utf-8") as f:
         json.dump(rel, f, ensure_ascii=False, indent=1)
@@ -197,7 +279,8 @@ def main(argv=None):
     print()
     print(texto, end="")
     print("relatório: %s/relatorio.json e resumo.txt" % op.saida)
-    return run.OK if decisao["passo_escolhido_s"] is not None else NENHUM_PASSO
+    cabe = decisao["passo_escolhido_s"] is not None and rel["criterio_laco"]["ok"]
+    return run.OK if cabe else NENHUM_PASSO
 
 
 if __name__ == "__main__":

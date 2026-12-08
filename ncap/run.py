@@ -201,6 +201,8 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         # laço completo (envio + tick + leitura + codificação): o que o critério da Etapa 2 olha
         "laco": estatisticas.resumo(lacos[aq:]),
         "laco_acima_do_passo": sum(1 for t in lacos[aq:] if t > op.passo),
+        # o que a ponte soma ao tick em cada passo (envio + leitura + codificação)
+        "laco_menos_tick": estatisticas.resumo([l - t for l, t in zip(lacos[aq:], tempos[aq:])]),
         "ponte": ponte.resumo(aq) if ponte else None,
         "tempo_real": None,
         "ego": {"blueprint": op.blueprint, "spawn_indice": indice,
@@ -217,6 +219,7 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         r["tempo_real"] = dict(
             rt.resumo(),
             overruns_apos_aquecimento=sum(1 for a in atrasos[aq:] if a > 0),
+            atraso_max_apos_aquecimento_ms=max(atrasos[aq:]) * 1000.0 if atrasos[aq:] else 0.0,
             periodo=estatisticas.resumo(rt.periodos[aq:]),
         )
     return r

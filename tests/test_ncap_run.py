@@ -245,15 +245,17 @@ def test_parado_nao_acelera_e_andando_acelera_em_linha_reta():
 # --- Etapa 2 (revisão): limite de velocidade, reta suficiente e colisão --------------------
 
 def test_andando_limita_a_velocidade(monkeypatch):
-    """O falso acelera 3,6 km/h por tick: o acelerador começa no máximo (0,5) e vai a 0
-    depois de 30 km/h; sem esterço e sem freio. Só manda controle quando ele muda."""
+    """O falso acelera 3,6 km/h por tick, sem obedecer: o piloto PI começa no máximo (0,5,
+    o --acelerador) e, acima de 30 km/h, corta o acelerador e freia; sem esterço, nunca
+    acelerador e freio juntos. Só manda controle quando ele muda."""
     monkeypatch.setattr(run.carla, "VehicleControl", lambda **kw: SimpleNamespace(**kw))
     m = Mundo()
     r = executar(m, "--cenario", "andando")
     c = m.atores[0].controles
-    assert c[0].throttle == 0.5 and c[-1].throttle == 0.0
-    assert all(x.steer == 0.0 and x.brake == 0.0 for x in c)
-    assert all(a.throttle != b.throttle for a, b in zip(c, c[1:]))
+    assert c[0].throttle == 0.5 and c[0].brake == 0.0
+    assert c[-1].throttle == 0.0 and c[-1].brake > 0.0
+    assert all(x.steer == 0.0 and (x.throttle == 0.0 or x.brake == 0.0) for x in c)
+    assert all((a.throttle, a.brake) != (b.throttle, b.brake) for a, b in zip(c, c[1:]))
     assert r["ego"]["velocidade_max_kmh"] == run.config.VELOCIDADE_ANDANDO_KMH
 
 

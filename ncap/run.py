@@ -36,6 +36,7 @@ import time
 import carla
 
 from ncap import barramento, config, estatisticas, estabilizacao, maquina, piloto, reta
+from ncap import ponte as ponte_mod
 from ncap.ponte import Ponte
 from ncap import servidor as servidor_local
 from ncap.tempo_real import RelogioTempoReal
@@ -181,10 +182,13 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             ponte = Ponte(bus, op.passo, relogio=relogio)
             ponte.preparar(ego)
         limite = limite_kmh(op)
-        acel = None
+        pi, controle = None, None
         if op.cenario == "andando":
-            acel = piloto.acelerador(_kmh(ego), limite or 0.0, op.acelerador, config.PILOTO_KP)
-            ego.apply_control(carla.VehicleControl(throttle=acel, steer=0.0, brake=0.0))
+            if limite is None:     # --velocidade-max 0: acelerador constante (teste de velocidade)
+                ego.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
+            else:                  # o piloto PI segura o limite (acelerador até --acelerador)
+                pi = piloto.PilotoPI(limite, op.passo, acel_max=op.acelerador)
+                controle = _pilotar(ego, pi, controle)
         inicio = ego.get_location()
         if ponte:
             ponte.atualizar(ego)       # quadros da 1ª transmissão: o estado de agora
@@ -210,11 +214,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
                 frame0 = frame
             if ponte:
                 ponte.atualizar(ego)
-            if limite is not None:     # limite de velocidade (a Etapa 3 troca pelo piloto PI)
-                novo = piloto.acelerador(_kmh(ego), limite, op.acelerador, config.PILOTO_KP)
-                if novo != acel:       # só manda quando muda
-                    acel = novo
-                    ego.apply_control(carla.VehicleControl(throttle=acel, steer=0.0, brake=0.0))
+            if pi is not None:         # piloto PI (ncap/piloto.py)
+                controle = _pilotar(ego, pi, controle)
             lacos.append(relogio() - inicio_laco)
             if ao_passo:
                 ao_passo(i + 1, ego)
@@ -236,9 +237,18 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         limpar(world, original, atores, configurou, log)
 
 
-def _kmh(ego):
-    v = ego.get_velocity()
-    return 3.6 * math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2)
+def velocidade_kmh(ego):
+    """A velocidade do 0x110: projeção de get_velocity() no eixo x do ego, em km/h."""
+    return ponte_mod.velocidade_longitudinal_kmh(ego.get_velocity(), ego.get_transform().get_forward_vector())
+
+
+def _pilotar(ego, pi, anterior):
+    """Um passo do piloto PI; o controle só é enviado quando muda. Devolve o controle atual."""
+    controle = pi.passo(velocidade_kmh(ego))
+    if controle != anterior:
+        acel, freio = controle
+        ego.apply_control(carla.VehicleControl(throttle=acel, steer=0.0, brake=freio))
+    return controle
 
 
 def resumo_colisoes(eventos, frame0):

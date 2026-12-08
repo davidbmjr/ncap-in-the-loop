@@ -47,11 +47,20 @@ RETA_DISTANCIA_M = 200.0      # PROPOSTA: trecho à frente que tem que ser reto
 RETA_PASSO_M = 5.0            # PROPOSTA: espaçamento dos waypoints nessa busca
 # Etapa 2 (revisão): o "andando" de 5000 passos a 0,5 de acelerador chegava a 64 km/h,
 # saía da reta (~440 m) e batia no guard-rail. Agora ele tem um limite de velocidade
-# (ncap/piloto.py; a Etapa 3 troca pelo piloto PI) e a reta exigida no spawn cobre a
-# execução inteira: max(RETA_DISTANCIA_M, v_max x passos x passo + RETA_MARGEM_M).
+# (o piloto PI do ncap/piloto.py) e a reta exigida no spawn cobre a execução inteira:
+# max(RETA_DISTANCIA_M, v_max x passos x passo + RETA_MARGEM_M).
 VELOCIDADE_ANDANDO_KMH = 30.0  # PROPOSTA: limite do "andando" (0 = sem limite, acelerador constante)
-PILOTO_KP = 0.1               # PROPOSTA: ganho do limitador, em acelerador por km/h de erro
 RETA_MARGEM_M = 30.0          # PROPOSTA: reta além da distância máxima da execução
+
+# --- Piloto PI de velocidade (Etapa 3; ncap/piloto.py) -------------------------------
+# PROPOSTA: ganhos sobre o erro em km/h; saída u > 0 = acelerador, u < 0 = freio.
+# Anti-windup: integração condicional (congela saturado no sentido do erro) e o
+# integrador limitado a PILOTO_INTEGRAL_MAX (km/h·s).
+PILOTO_KP = 0.1               # PROPOSTA: acelerador por km/h de erro
+PILOTO_KI = 0.05              # PROPOSTA: acelerador por km/h·s de erro acumulado
+PILOTO_ACEL_MAX = 1.0         # PROPOSTA: acelerador máximo (medido: ~4,3 m/s² médios de 0 a 80 km/h)
+PILOTO_FREIO_MAX = 0.3        # PROPOSTA: freio máximo do piloto (só para segurar a velocidade)
+PILOTO_INTEGRAL_MAX = 20.0    # PROPOSTA: |integral| máximo, em km/h·s (= acel_max / ki)
 RETA_DESVIO_MAX_GRAUS = 1.0   # PROPOSTA: desvio de guinada máximo para a reta valer
 
 # --- Barramentos (--bus) -------------------------------------------------------------

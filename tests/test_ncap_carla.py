@@ -219,3 +219,152 @@ def test_ccrs_alvo_na_faixa_vizinha_nao_bate_e_e_invalido(carla_cliente, tmp_pat
     assert c["impacto"] is None and c["veredito"] == "inválido"
     assert c["tolerancias"]["lateral"]["ok"] is False
     assert sobras(carla_cliente) == []
+
+
+# --- Etapa 4: radar ARS408 emulado no vcan2 ------------------------------------------------------
+
+def executar_com_radar(argv, ao_passo):
+    """O run.executar no mesmo processo, com a ponte (vcan0) e o radar (vcan2) em sockets próprios,
+    e uma escuta no vcan2 (com o timestamp do kernel)."""
+    import can
+    from ncap import run
+    envio = can.Bus(interface="socketcan", channel="vcan0")
+    envio_radar = can.Bus(interface="socketcan", channel="vcan2")
+    escuta = Escuta("vcan2")
+    try:
+        c = run.carla.Client(config.HOST, config.PORTA)
+        c.set_timeout(config.TIMEOUT_S)
+        r = run.executar(c, run.argumentos(argv), log=lambda *a: None, bus=envio, ao_passo=ao_passo,
+                         bus_radar=envio_radar)
+    finally:
+        escuta.fechar()
+        envio.shutdown()
+        envio_radar.shutdown()
+    return r, escuta
+
+
+class Verdade:
+    """A referência das medidas, calculada aqui sem o código do radar (plano da Etapa 4):
+    da origem do radar (centro do para-choque dianteiro do ego) ao centro da traseira do alvo,
+    nos eixos do ego; "esquerda" pelo mundo do CARLA: (ego->alvo) · get_right_vector() < 0."""
+
+    def __init__(self):
+        self.alvo = None
+        self.por_j = {}
+
+    def __call__(self, j, ego):
+        import math
+        if self.alvo is None:
+            self.alvo = next(a for a in ego.get_world().get_actors().filter("vehicle.*")
+                             if a.attributes.get("role_name") == "alvo")
+        te, ta = ego.get_transform(), self.alvo.get_transform()
+        fe, re_ = te.get_forward_vector(), te.get_right_vector()
+        n = math.hypot(fe.x, fe.y)
+        fx, fy = fe.x / n, fe.y / n
+        m = math.hypot(re_.x, re_.y)
+        rx, ry = re_.x / m, re_.y / m
+        fa = ta.get_forward_vector()
+        na = math.hypot(fa.x, fa.y)
+        be, ba = ego.bounding_box, self.alvo.bounding_box
+        ox = te.location.x + fx * (be.location.x + be.extent.x)
+        oy = te.location.y + fy * (be.location.x + be.extent.x)
+        px = ta.location.x + fa.x / na * (ba.location.x - ba.extent.x)
+        py = ta.location.y + fa.y / na * (ba.location.x - ba.extent.x)
+        dx, dy = px - ox, py - oy
+        centro = (ta.location.x - te.location.x, ta.location.y - te.location.y)
+        self.por_j[j] = {"long": dx * fx + dy * fy, "lat": -(dx * rx + dy * ry),
+                         "a_esquerda": centro[0] * rx + centro[1] * ry < 0.0}
+
+
+def ciclos_do_radar(escuta):
+    """[(0x60A decodificado, [0x60B decodificados])], agrupando pela ordem de chegada no vcan2."""
+    from ncap import radar
+    db = radar.carregar_dbc()
+    ciclos = []
+    for q in escuta.quadros:
+        if q.arbitration_id == 0x60A:
+            ciclos.append((db.decode_message(0x60A, q.data, decode_choices=False), []))
+        elif q.arbitration_id == 0x60B:
+            ciclos[-1][1].append(db.decode_message(0x60B, q.data, decode_choices=False))
+    return ciclos
+
+
+def _precisa_radar_dbc():
+    from ncap import radar
+    if not radar.dbc_existe():
+        pytest.skip("%s ausente (fora do git)" % config.DBC_RADAR)
+
+
+def test_radar_ccrs_distancia_segue_a_real_do_passo_em_que_o_quadro_foi_gerado(carla_cliente):
+    """Etapa 4 (Pronto quando): DistLong decodificada x distância real do passo de geração (até 0,2 m)."""
+    _precisa_radar_dbc()
+    verdade = Verdade()
+    antes, _ = estado(carla_cliente)
+    r, escuta = executar_com_radar(["--cenario", "ccrs", "--velocidade", "50"], verdade)
+    assert estado(carla_cliente)[0] == antes and sobras(carla_cliente) == []
+    assert r["ccrs"]["veredito"] == "reprovado"
+    impacto_j = r["ccrs"]["impacto"]["passo"] + 1         # transmissão j = passo i + 1 (depois do tick i)
+    por_meas = {h["meas"]: h["j"] for h in r["radar"]["historico"]}
+    ciclos = ciclos_do_radar(escuta)
+    assert all(s["Obj_NofObjects"] == len(gs) for s, gs in ciclos)
+    erros, ids, contato = [], set(), []
+    for s, gs in ciclos:
+        j = por_meas[s["Obj_MeasCounter"]]
+        if j >= impacto_j:       # depois do evento de colisão: fora da comparação
+            continue
+        if verdade.por_j[j]["long"] <= 0.0:
+            # caixas já encostadas antes do evento (a malha física é menor que a bounding_box):
+            # a traseira do alvo está atrás do plano do radar, que corretamente não a mostra
+            contato.append(j)
+            assert gs == [], "objeto com DistLong <= 0 na lista (j=%d)" % j
+            continue
+        assert len(gs) == 1, "ciclo %d (j=%d, impacto j=%d) sem o alvo: verdade %s" % (
+            s["Obj_MeasCounter"], j, impacto_j, verdade.por_j[j])
+        g = gs[0]
+        ids.add(g["Obj_ID"])
+        erros.append(abs(g["Obj_DistLong"] - verdade.por_j[j]["long"]))
+        assert g["Obj_DynProp"] == 1, "alvo parado: 0x1 stationary (j=%d)" % j
+        assert abs(g["Obj_DistLat"]) <= 0.2 + config.CCRS_TOL_LATERAL_M
+    assert all(j >= impacto_j - 10 for j in contato), "contato longe do impacto: %s" % contato
+    print("\nDistLong x real no passo de geração: %d ciclos, erro máximo %.3f m, média %.3f m; "
+          "ciclos com as caixas encostadas antes do evento: %s" % (
+              len(erros), max(erros), sum(erros) / len(erros), contato))
+    assert len(erros) > 100 and max(erros) <= 0.2, "erro máximo %.3f m" % max(erros)
+    assert ids == {0}
+    assert r["radar"]["erros_envio"] == 0 and "Obj_DistLong" not in r["radar"]["saturacoes"]
+
+
+def test_radar_alvo_2m_a_esquerda_tem_dist_lat_positiva(carla_cliente):
+    """Etapa 4 (Pronto quando): --alvo-lateral 2 (ISO, + à esquerda). "À esquerda" vem primeiro do
+    mundo do CARLA (independente do radar e do --alvo-lateral); só então o sinal do DistLat."""
+    _precisa_radar_dbc()
+    verdade = Verdade()
+    r, escuta = executar_com_radar(["--cenario", "ccrs", "--velocidade", "50", "--alvo-lateral", "2"], verdade)
+    assert sobras(carla_cliente) == []
+    por_meas = {h["meas"]: h["j"] for h in r["radar"]["historico"]}
+    pares = [(s, gs[0]) for s, gs in ciclos_do_radar(escuta) if gs]
+    assert len(pares) > 50
+    for s, g in pares:
+        v = verdade.por_j[por_meas[s["Obj_MeasCounter"]]]
+        assert v["a_esquerda"], "o alvo não está à esquerda pelo mundo do CARLA"
+        assert g["Obj_DistLat"] > 0.0
+        assert g["Obj_DistLat"] == pytest.approx(v["lat"], abs=0.2)
+        assert g["Obj_DistLat"] == pytest.approx(2.0, abs=0.2 + 0.1)
+    print("\nDistLat com o alvo 2 m à esquerda: %d ciclos, de %.1f a %.1f m" % (
+        len(pares), min(g["Obj_DistLat"] for _, g in pares), max(g["Obj_DistLat"] for _, g in pares)))
+
+
+def test_radar_realtime_periodos_ordem_e_meas_counter(carla_cliente, tmp_path):
+    """Etapa 4 (Pronto quando), --realtime: intervalos do 0x60A em [70, 80] ms (com o jitter
+    tolerado), média 72 ms ± 1 %, 0x60B depois do 0x60A, MeasCounter sem salto e 0x201 a 1 s."""
+    _precisa_radar_dbc()
+    from ncap import periodos_radar
+    r, escuta = executar_com_radar(["--cenario", "ccrs", "--velocidade", "50", "--realtime"], None)
+    linhas = ["(%.6f)  vcan2  %03X   [%d]  %s" % (q.timestamp, q.arbitration_id, q.dlc,
+                                                 " ".join("%02X" % b for b in q.data)) for q in escuta.quadros]
+    (tmp_path / "vcan2.txt").write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    rel = periodos_radar.analisar(linhas)
+    print("\n" + periodos_radar.texto(rel))
+    assert rel["ok"], periodos_radar.texto(rel)
+    assert rel["objetos"]["ciclos"] > 150 and rel["estado"]["n"] >= 12
+    assert r["tempo_real"]["overruns_apos_aquecimento"] <= 0.001 * r["passos"] + 1

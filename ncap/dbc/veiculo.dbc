@@ -1,0 +1,81 @@
+VERSION "ncap-veiculo 1.0"
+
+NS_ :
+    NS_DESC_
+    CM_
+    BA_DEF_
+    BA_
+    VAL_
+    BA_DEF_DEF_
+    SIG_GROUP_
+
+BS_:
+
+BU_: VEICULO DUT
+
+BO_ 272 VehicleSpeed: 8 VEICULO
+ SG_ VehicleSpeed_CRC : 0|8@1+ (1,0) [0|255] "" DUT
+ SG_ VehicleSpeed_Counter : 8|4@1+ (1,0) [0|14] "" DUT
+ SG_ VehicleSpeed : 16|16@1- (0.01,0) [-327.68|327.67] "km/h" DUT
+
+BO_ 273 WheelSpeeds: 8 VEICULO
+ SG_ WheelSpeeds_CRC : 0|8@1+ (1,0) [0|255] "" DUT
+ SG_ WheelSpeeds_Counter : 8|4@1+ (1,0) [0|14] "" DUT
+ SG_ WS_FL : 16|12@1+ (0.05,0) [0|204.75] "km/h" DUT
+ SG_ WS_FR : 28|12@1+ (0.05,0) [0|204.75] "km/h" DUT
+ SG_ WS_RL : 40|12@1+ (0.05,0) [0|204.75] "km/h" DUT
+ SG_ WS_RR : 52|12@1+ (0.05,0) [0|204.75] "km/h" DUT
+
+BO_ 288 YawRate: 8 VEICULO
+ SG_ YawRate_CRC : 0|8@1+ (1,0) [0|255] "" DUT
+ SG_ YawRate_Counter : 8|4@1+ (1,0) [0|14] "" DUT
+ SG_ YawRate : 16|16@1- (0.01,0) [-327.68|327.67] "deg/s" DUT
+
+BO_ 289 Accel: 8 VEICULO
+ SG_ Accel_CRC : 0|8@1+ (1,0) [0|255] "" DUT
+ SG_ Accel_Counter : 8|4@1+ (1,0) [0|14] "" DUT
+ SG_ LongAccel : 16|16@1- (0.001,0) [-32.768|32.767] "m/s2" DUT
+ SG_ LatAccel : 32|16@1- (0.001,0) [-32.768|32.767] "m/s2" DUT
+
+BO_ 304 Steering: 8 VEICULO
+ SG_ Steering_CRC : 0|8@1+ (1,0) [0|255] "" DUT
+ SG_ Steering_Counter : 8|4@1+ (1,0) [0|14] "" DUT
+ SG_ RoadWheelAngle : 16|16@1- (0.01,0) [-327.68|327.67] "deg" DUT
+
+BO_ 320 Pedals: 8 VEICULO
+ SG_ Pedals_CRC : 0|8@1+ (1,0) [0|255] "" DUT
+ SG_ Pedals_Counter : 8|4@1+ (1,0) [0|14] "" DUT
+ SG_ AccelPedalPos : 16|8@1+ (0.5,0) [0|100] "%" DUT
+ SG_ BrakePedalPos : 24|8@1+ (0.5,0) [0|100] "%" DUT
+ SG_ HandBrake : 32|1@1+ (1,0) [0|1] "" DUT
+
+BO_ 336 BodyStatus: 8 VEICULO
+ SG_ BodyStatus_CRC : 0|8@1+ (1,0) [0|255] "" DUT
+ SG_ BodyStatus_Counter : 8|4@1+ (1,0) [0|14] "" DUT
+ SG_ Gear : 16|4@1+ (1,0) [0|15] "" DUT
+ SG_ Reverse : 20|1@1+ (1,0) [0|1] "" DUT
+ SG_ ManualGear : 21|1@1+ (1,0) [0|1] "" DUT
+ SG_ LightState : 24|16@1+ (1,0) [0|2047] "" DUT
+
+CM_ "ncap-in-the-loop, Etapa 2: estado do ego publicado pela ponte (ncap/ponte.py) no vcan0. Eixos ISO 8855 (x frente, y esquerda, z cima; guinada positiva para a esquerda). Byte 0 = CRC reservado (0 ate a etapa E2E); bits 8-11 = contador 0..14 (perfil P01 do AUTOSAR E2E, 15 reservado), +1 a cada transmissao da mensagem. Fatores, larguras e faixas: PROPOSTA.";
+CM_ BO_ 272 "Velocidade longitudinal do ego. O contador identifica o passo da simulacao (passo travado, Etapa 6).";
+CM_ SG_ 272 VehicleSpeed "Projecao de get_velocity() no eixo x do ego; positiva para a frente.";
+CM_ SG_ 273 WS_FL "Modelo cinematico |v_x - omega*bitola/2| (o CARLA 0.9.15 nao tem velocidade por roda). PROPOSTA.";
+CM_ SG_ 288 YawRate "-get_angular_velocity().z (ISO: positiva para a esquerda).";
+CM_ SG_ 289 LongAccel "get_acceleration() no eixo x do ego; cinematica, sem a gravidade.";
+CM_ SG_ 289 LatAccel "-(get_acceleration() no eixo y do CARLA); ISO: positiva para a esquerda.";
+CM_ SG_ 304 RoadWheelAngle "-get_control().steer * max_steer_angle da roda dianteira; o comando, nao o angulo real. PROPOSTA.";
+CM_ BO_ 320 "Controle aplicado ao veiculo (get_control).";
+CM_ SG_ 336 LightState "Mascara do carla.VehicleLightState (bit 3 Brake, 4 RightBlinker, 5 LeftBlinker).";
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
+
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+
+BA_ "GenMsgCycleTime" BO_ 272 10;
+BA_ "GenMsgCycleTime" BO_ 273 10;
+BA_ "GenMsgCycleTime" BO_ 288 10;
+BA_ "GenMsgCycleTime" BO_ 289 10;
+BA_ "GenMsgCycleTime" BO_ 304 10;
+BA_ "GenMsgCycleTime" BO_ 320 10;
+BA_ "GenMsgCycleTime" BO_ 336 100;

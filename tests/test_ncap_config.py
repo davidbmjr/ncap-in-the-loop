@@ -17,6 +17,8 @@ CONFIG_FONTE = pathlib.Path(os.environ.get("CONFIG_PATH", REPO / "ncap" / "confi
 
 # constantes que são escolha nossa: precisam da marca PROPOSTA
 PROPOSTAS = ("TIMEOUT_S", "PASSO_S", "PASSOS_MEDICAO", "AQUECIMENTO_PASSOS", "REGRA_PASSO",
+             "CONTADOR_MAX", "CRITERIO_LACO", "TOL_PERIODO", "TOL_VELOCIDADE_LSB", "PASSOS_VELOCIDADE",
+             "VELOCIDADE_MIN_TESTE_KMH",
              "EGO_BLUEPRINT", "ACELERADOR_ANDANDO", "SPAWN_INDICE", "RETA_DISTANCIA_M", "RETA_PASSO_M")
 
 

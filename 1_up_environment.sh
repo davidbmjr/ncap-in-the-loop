@@ -72,6 +72,10 @@ PYTHON_EXEC="${CONDA_PREFIX}/bin/python"
 
 echo "Using Python binary: ${PYTHON_EXEC}"
 
+# Saída do servidor e dos módulos em logs/ (pasta ignorada pelo git)
+LOG_DIR="${SCRIPT_DIR}/logs"
+mkdir -p "${LOG_DIR}"
+
 
 
 # On hybrid Intel/NVIDIA systems, Vulkan may default to the Intel GPU and cause
@@ -91,7 +95,11 @@ fi
 
 # Start CARLA simulator in the background
 echo "Starting CARLA simulator..."
-./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound 2>/dev/null &
+# stdout e stderr vão para o log: senão o servidor prende o terminal (e um
+# "| tee" nunca termina, porque o servidor continua com o pipe aberto).
+echo "  (log: logs/carla_server.log)"
+./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound \
+    > "${LOG_DIR}/carla_server.log" 2>&1 &
 
 echo "Setting up AVTP virtual network..."
 # Remove a ponta veth-s que tiver sobrado de uma sessão interrompida
@@ -160,9 +168,6 @@ read -p "Pressione [ENTER] AQUI após iniciar o receiver para subir os clientes 
 # Executar os módulos Python no Host.
 # A saída de cada módulo vai para logs/ (o log da câmera imprime uma linha por quadro);
 # -u deixa o python sem buffer, para o log aparecer na hora.
-LOG_DIR="${SCRIPT_DIR}/logs"
-mkdir -p "${LOG_DIR}"
-
 echo "Starting CARLA client module... (log: logs/carla_client.log)"
 sudo ${SUDO_ENV} "${PYTHON_EXEC}" -u "${SCRIPT_DIR}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" \
     > "${LOG_DIR}/carla_client.log" 2>&1 &

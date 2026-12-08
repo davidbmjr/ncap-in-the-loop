@@ -139,18 +139,33 @@ while read -r pid cmd; do [[ ${cmd} =~ ${pat} ]] && out+=("${pid}"); done < "${P
 EOF
 chmod +x "${FAKE_PY}" "${STUBS}"/*
 
-# run_up ARQUIVO TAG [VAR=valor ...] — roda uma cópia do 1_up no sandbox
+# Servidor do CARLA falso: escreve no stdout e no stderr e fica vivo 30 s.
+# O exec -a põe o caminho do sandbox na linha de comando (limpar_processos o acha).
+cat > "${WORK}/CarlaUE4_falso.sh" <<'EOF'
+#!/bin/bash
+echo "servidor falso: stdout"
+echo "servidor falso: stderr" >&2
+exec -a "$(readlink -f "$0") (servidor falso)" /usr/bin/sleep 30
+EOF
+chmod +x "${WORK}/CarlaUE4_falso.sh"
+
+# run_up ARQUIVO TAG [VAR=valor ...] — roda uma cópia do 1_up no sandbox.
+# UP_PIPE=1: a saída passa por um pipe ("1_up | cat"), como num "| tee".
 run_up() {
     local src=$1 tag=$2; shift 2
     local sb="${WORK}/up_${tag}"
     sb_seguro "${sb}" || { echo "[aviso] sandbox inválido: ${sb}"; return 1; }
     rm -rf "${sb}"; mkdir -p "${sb}/avtp_network"
     cp "${src}" "${sb}/1_up_environment.sh"; : > "${sb}/avtp_network/setup.sh"; : > "${sb}/sudo.log"
+    mkdir -p "${sb}/carla_falso"; cp "${WORK}/CarlaUE4_falso.sh" "${sb}/carla_falso/CarlaUE4.sh"
+    local cmd="bash 1_up_environment.sh"
+    [[ "${UP_PIPE:-0}" == 1 ]] && cmd="bash 1_up_environment.sh | cat"
     ( cd "${sb}" && env -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u AVTP_CAPTURE \
         PATH="${STUBS}:${PATH}" STUB_LOG="${sb}/sudo.log" FAKE_PY="${FAKE_PY}" \
         CARLA_FOLDER_NAME=nao_existe VK_ICD_FILENAMES=stub "$@" \
-        timeout "${UP_TIMEOUT:-30}" bash 1_up_environment.sh < "${UP_STDIN:-/dev/null}" > "${sb}/saida.txt" 2>&1 )
+        timeout "${UP_TIMEOUT:-30}" bash -c "${cmd}" < "${UP_STDIN:-/dev/null}" > "${sb}/saida.txt" 2>&1 )
     echo $? > "${sb}/rc"
+    [[ -f "${sb}/logs/carla_server.log" ]] && cp "${sb}/logs/carla_server.log" "${EVID}/up_${tag}_carla_server.log"
     # os módulos sobem em segundo plano: espera o python falso escrever os logs
     for _ in $(seq 30); do
         [[ -s "${sb}/logs/carla_client.log" && -s "${sb}/logs/vehicle_controls.log" ]] && break
@@ -214,6 +229,13 @@ chk_preserve() { # os dois módulos e a instrução do receiver usam --preserve-
         && grep "vehicle_controls_module.py" "${sb}/sudo.log" | grep -qF -- "sudo ${PRESERVE} " \
         && grep "receiver.py" "${sb}/saida.txt" | grep -qF -- "sudo ${PRESERVE} ip netns exec receiver" \
         && grep "receiver.py" "${sb}/saida.txt" | grep -qE -- "-o logs/\"?$"
+}
+chk_pipe() {     # com pipe, a subida termina; a saída do servidor vai para logs/carla_server.log
+    local sb; sb=$(sb_up "$1"); local rc; rc=$(cat "${sb}/rc")
+    [[ ${rc} -ne 124 ]] \
+        && grep -q "servidor falso: stdout" "${sb}/logs/carla_server.log" 2>/dev/null \
+        && grep -q "servidor falso: stderr" "${sb}/logs/carla_server.log" \
+        && ! grep -q "servidor falso" "${sb}/saida.txt"
 }
 chk_read() {     # o read -p não trava com stdin fechado: termina e chega ao fim
     local sb; sb=$(sb_up "$1"); local rc; rc=$(cat "${sb}/rc")
@@ -332,6 +354,17 @@ mkfifo "${WORK}/fifo"; exec 7<> "${WORK}/fifo"
 UP_STDIN="${WORK}/fifo" UP_TIMEOUT=5 run_up 1_up_environment.sh stdin_preso CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda"
 exec 7>&-
 negativo "read -p não trava (stdin que nunca fecha, rc=$(cat "$(sb_up stdin_preso)/rc"))" chk_read stdin_preso
+
+echo; echo "== 5b. servidor do CARLA (falso) com a saída da subida num pipe"
+MSG_SERVIDOR='fix: saída do servidor CARLA em logs/carla_server.log'
+REF_SERVIDOR=$(versao_antes "${MSG_SERVIDOR}" 1_up_environment.sh "${WORK}/1_up_antes_servidor.sh")
+UP_PIPE=1 UP_TIMEOUT=10 run_up 1_up_environment.sh pipe \
+    CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda" CARLA_FOLDER_NAME=carla_falso
+UP_PIPE=1 UP_TIMEOUT=10 run_up "${WORK}/1_up_antes_servidor.sh" pipe_antes \
+    CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda" CARLA_FOLDER_NAME=carla_falso
+limpar_processos
+esperar "com '| cat' a subida termina (rc=$(cat "$(sb_up pipe)/rc")) e o servidor escreve em logs/carla_server.log" chk_pipe pipe
+negativo "subida com pipe termina (contra ${REF_SERVIDOR}, rc=$(cat "$(sb_up pipe_antes)/rc"))" chk_pipe pipe_antes
 
 echo; echo "== 6. descida"
 run_down 2_down_environment.sh novo

@@ -236,11 +236,21 @@ chk_logs() {     # saída dos módulos em logs/, e não no terminal
         && grep -q "stderr do python falso" "${sb}/logs/vehicle_controls.log" \
         && ! grep -q "TX MPEG-TS" "${sb}/saida.txt"
 }
-chk_preserve() { # os dois módulos e a instrução do receiver usam --preserve-env
+# preserve_ok LINHA SEGUIDO_DE: a LINHA tem "sudo --preserve-env=LISTA SEGUIDO_DE" e a
+# LISTA contém as 5 variáveis originais (variáveis a mais são aceitas).
+PRESERVE_VARS=(PYTHONPATH DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR)
+preserve_ok() {
+    local lista v
+    lista=$(grep -oE -- "sudo --preserve-env=[^ ]+ $2" <<< "$1" | head -1)
+    lista=${lista#sudo --preserve-env=}; lista=${lista%% *}
+    [[ -n "${lista}" ]] || return 1
+    for v in "${PRESERVE_VARS[@]}"; do [[ ",${lista}," == *",${v},"* ]] || return 1; done
+}
+chk_preserve() { # os dois módulos e a instrução do receiver usam --preserve-env com as 5 variáveis
     local sb; sb=$(sb_up "$1")
-    grep "CARLA_client_module.py" "${sb}/sudo.log" | grep -qF -- "sudo ${PRESERVE} " \
-        && grep "vehicle_controls_module.py" "${sb}/sudo.log" | grep -qF -- "sudo ${PRESERVE} " \
-        && grep "receiver.py" "${sb}/saida.txt" | grep -qF -- "sudo ${PRESERVE} ip netns exec receiver" \
+    preserve_ok "$(grep "CARLA_client_module.py" "${sb}/sudo.log")" "" \
+        && preserve_ok "$(grep "vehicle_controls_module.py" "${sb}/sudo.log")" "" \
+        && preserve_ok "$(grep "receiver.py" "${sb}/saida.txt")" "ip netns exec receiver" \
         && grep "receiver.py" "${sb}/saida.txt" | grep -qE -- "-o logs/\"?$"
 }
 chk_pipe() {     # com pipe, a subida termina; a saída do servidor vai para logs/carla_server.log
@@ -385,6 +395,15 @@ esperar "logs dos módulos em logs/ e terminal sem [TX MPEG-TS]" chk_logs com_co
 negativo "logs em logs/" chk_logs antigo_com_conda
 esperar "módulos e receiver com sudo ${PRESERVE}; receiver grava em logs/" chk_preserve com_conda
 negativo "sudo --preserve-env" chk_preserve antigo_com_conda
+# a lista pode ter variáveis a mais, mas não pode perder nenhuma das 5 originais
+sed 's/^SUDO_ENV="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,/SUDO_ENV="--preserve-env=PYTHONPATH,DISPLAY,/' \
+    1_up_environment.sh > "${WORK}/1_up_sem_xauthority.sh"
+if grep -q XAUTHORITY "${WORK}/1_up_sem_xauthority.sh"; then
+    falha "mutação inválida: o 1_up sem XAUTHORITY ainda tem XAUTHORITY"
+else
+    run_up "${WORK}/1_up_sem_xauthority.sh" sem_xauthority CONDA_DEFAULT_ENV=n4s_env CONDA_PREFIX="${WORK}/conda"
+    negativo "--preserve-env com as 5 variáveis (mutante: sem XAUTHORITY)" chk_preserve sem_xauthority
+fi
 esperar "veth-s antigo apagado antes do setup.sh" chk_veth_up com_conda
 negativo "veth-s apagado antes do setup.sh" chk_veth_up antigo_com_conda
 esperar "captura AVTP desligada por padrão (setup.sh sem --capture)" chk_capture_off com_conda

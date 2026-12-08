@@ -249,16 +249,22 @@ class RGBCameraSensor(object):
         
 
 
-    def render(self, display, pos=None):
-        """Exibe a imagem na tela do Pygame."""
+    def render(self, display, pos=None, escala=1.0):
+        """Exibe a imagem na tela do Pygame (ESCALA: F3, 100% / 75% / 50%)."""
         if self.surface is not None:
+            surface = self.surface
+            if escala != 1.0:
+                surface = pygame.transform.smoothscale(
+                    self.surface,
+                    (max(1, int(self.DISPLAY_WIDTH * escala)), max(1, int(self.DISPLAY_HEIGHT * escala))),
+                )
             if pos is None:
                 display_width = display.get_width()
                 display_height = display.get_height()
 
                 # Canto inferior direito
-                pos = (display_width - self.DISPLAY_WIDTH, display_height - self.DISPLAY_HEIGHT)
-            display.blit(self.surface, pos)
+                pos = (display_width - surface.get_width(), display_height - surface.get_height())
+            display.blit(surface, pos)
 
 
     @staticmethod

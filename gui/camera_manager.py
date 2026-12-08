@@ -4,6 +4,8 @@ import pygame
 import carla
 from carla import ColorConverter as cc
 
+from gui.layout import CicloFOV, posicoes_camera_veiculo
+
 try:
     import numpy as np
 except ImportError:
@@ -11,8 +13,10 @@ except ImportError:
 
 
 class CameraManager(object):
-    def __init__(self, parent_actor, hud, gamma_correction):
+    def __init__(self, parent_actor, hud, gamma_correction, ciclo_fov=None):
         self.sensor = None
+        # F4: FOV horizontal da câmera principal (90 -> 110 -> 130 -> 90 graus)
+        self.ciclo_fov = ciclo_fov if ciclo_fov is not None else CicloFOV()
         self.surface = None
         self._parent = parent_actor
         self.hud = hud
@@ -23,12 +27,11 @@ class CameraManager(object):
         Attachment = carla.AttachmentType
 
         if not self._parent.type_id.startswith("walker.pedestrian"):
+            # TAB: perseguição, perseguição afastada e alta, capô, ... (gui/layout.py)
             self._camera_transforms = [
-                (carla.Transform(carla.Location(x=-2.0*bound_x, y=+0.0*bound_y, z=2.0*bound_z), carla.Rotation(pitch=8.0)), Attachment.SpringArmGhost),
-                (carla.Transform(carla.Location(x=+0.8*bound_x, y=+0.0*bound_y, z=1.3*bound_z)), Attachment.Rigid),
-                (carla.Transform(carla.Location(x=+1.9*bound_x, y=+1.0*bound_y, z=1.2*bound_z)), Attachment.SpringArmGhost),
-                (carla.Transform(carla.Location(x=-2.8*bound_x, y=+0.0*bound_y, z=4.6*bound_z), carla.Rotation(pitch=6.0)), Attachment.SpringArmGhost),
-                (carla.Transform(carla.Location(x=-1.0, y=-1.0*bound_y, z=0.4*bound_z)), Attachment.Rigid)]
+                (carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(pitch=pitch)),
+                 getattr(Attachment, anexo))
+                for x, y, z, pitch, anexo in posicoes_camera_veiculo(bound_x, bound_y, bound_z)]
         else:
             self._camera_transforms = [
                 (carla.Transform(carla.Location(x=-2.5, z=0.0), carla.Rotation(pitch=-8.0)), Attachment.SpringArmGhost),
@@ -64,6 +67,8 @@ class CameraManager(object):
             if item[0].startswith('sensor.camera'):
                 bp.set_attribute('image_size_x', str(hud.dim[0]))
                 bp.set_attribute('image_size_y', str(hud.dim[1]))
+                if bp.has_attribute('fov'):
+                    bp.set_attribute('fov', str(self.ciclo_fov.fov))
                 if bp.has_attribute('gamma'):
                     bp.set_attribute('gamma', str(gamma_correction))
                 for attr_name, attr_value in item[3].items():
@@ -103,6 +108,16 @@ class CameraManager(object):
         if notify:
             self.hud.notification(self.sensors[index][2])
         self.index = index
+
+    def proximo_fov(self):
+        """F4: próximo FOV; recria o sensor na mesma posição (transform_index)."""
+        fov = self.ciclo_fov.avancar()
+        for item in self.sensors:
+            if item[0].startswith('sensor.camera') and item[-1].has_attribute('fov'):
+                item[-1].set_attribute('fov', str(fov))
+        if self.index is not None:
+            self.set_sensor(self.index, notify=False, force_respawn=True)
+        self.hud.notification(self.ciclo_fov.notificacao())
 
     def next_sensor(self):
         self.set_sensor(self.index + 1)

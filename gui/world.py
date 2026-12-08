@@ -62,6 +62,7 @@ class World(object):
         # Keep same camera config if the camera manager exists.
         cam_index = self.camera_manager.index if self.camera_manager is not None else 0
         cam_pos_index = self.camera_manager.transform_index if self.camera_manager is not None else 0
+        ciclo_fov = self.camera_manager.ciclo_fov if self.camera_manager is not None else None
         # Get a random blueprint.
         blueprint_list = get_actor_blueprints(self.world, self._actor_filter, self._actor_generation)
         if not blueprint_list:
@@ -108,7 +109,7 @@ class World(object):
         self.lane_invasion_sensor = LaneInvasionSensor(self.player, self.hud, self.can_net)
         self.gnss_sensor = GnssSensor(self.player, self.can_net)
         self.imu_sensor = IMUSensor(self.player, self.can_net)
-        self.camera_manager = CameraManager(self.player, self.hud, self._gamma)
+        self.camera_manager = CameraManager(self.player, self.hud, self._gamma, ciclo_fov=ciclo_fov)
         self.camera_manager.transform_index = cam_pos_index
         self.camera_manager.set_sensor(cam_index, notify=False)
         self.rgb_camera_sensor = RGBCameraSensor(self.player, self._gamma)

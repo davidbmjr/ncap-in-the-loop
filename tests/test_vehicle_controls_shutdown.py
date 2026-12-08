@@ -56,7 +56,8 @@ def vcm(monkeypatch):
     spec.loader.exec_module(module)
     FakeCANNetwork.instances = []
     monkeypatch.setattr(module.can_network, "CAN_Network", FakeCANNetwork)
-    monkeypatch.setattr(module.tk, "Tk", FakeTkRoot)
+    if hasattr(module, "tk"):  # versões antigas mediam a tela com o tk
+        monkeypatch.setattr(module.tk, "Tk", FakeTkRoot)
     return module
 
 

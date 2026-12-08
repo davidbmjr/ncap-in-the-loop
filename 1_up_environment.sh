@@ -63,7 +63,9 @@ done
 export PYTHONPATH="${SCRIPT_DIR}:${PYTHONPATH:-}"
 
 # O Ubuntu 26.04 usa o sudo-rs, que ignora o -E: preserva só as variáveis necessárias.
+# CARLA_WIN_*/CONTROLS_WIN_*: tamanho e monitor das janelas (gui/layout.py)
 SUDO_ENV="--preserve-env=PYTHONPATH,DISPLAY,XAUTHORITY,WAYLAND_DISPLAY,XDG_RUNTIME_DIR"
+SUDO_ENV+=",CARLA_WIN_SCALE,CARLA_WIN_DISPLAY,CONTROLS_WIN_SCALE,CONTROLS_WIN_DISPLAY"
 
 # Exige o ambiente conda ativo: o python do sistema (3.14) não tem o pacote carla 0.9.15.
 if [[ "${CONDA_DEFAULT_ENV:-}" != "${CONDA_ENV_NAME}" || ! -x "${CONDA_PREFIX:-}/bin/python" ]]; then

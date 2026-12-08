@@ -287,6 +287,16 @@ chk_down_espera() {
         > "${EVID}/down_$1_espera.txt"
     [[ ${n0} -eq ${ESPERA_KILL0} && "${total}" == "${ESPERA_TOTAL}" ]]
 }
+chk_pytest_receiver() { # RECEIVER TAG: o receiver trata SIGTERM e roda o close() uma vez
+    RECEIVER_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_receiver_sigterm.py -v \
+        > "${EVID}/pytest_receiver_$2.txt" 2>&1
+}
+chk_down_pkill_ffplay() { # depois do kill do receiver, o 2_down fecha o ffplay que sobrar
+    local log a b; log="$(sb_down "$1")/sudo.log"
+    a=$(grep -nE "^sudo kill( [0-9]+)* ${PID_RECEIVER}( |\$)" "${log}" | head -1 | cut -d: -f1)
+    b=$(grep -nF "sudo pkill -f AVTP Live Strea" "${log}" | head -1 | cut -d: -f1)
+    [[ -n "${a}" && -n "${b}" && ${b} -gt ${a} ]]
+}
 chk_pytest_sigterm() { # CCM VCM TAG: SIGTERM repetido e limpeza protegida do cliente
     CCM_PATH="$1" VCM_PATH="$2" "${PY}" -B -m pytest -p no:cacheprovider tests/test_sigterm.py -v \
         > "${EVID}/pytest_sigterm_$3.txt" 2>&1
@@ -310,6 +320,10 @@ esperar "2º SIGTERM não interrompe a limpeza; finally do cliente protegido" \
     chk_pytest_sigterm "${REPO}/CARLA_client_module.py" "${REPO}/vehicle_controls_module.py" novo
 negativo "SIGTERM idempotente e finally protegido (contra ${REF_SIGTERM})" \
     chk_pytest_sigterm "${WORK}/ccm_antes_sigterm.py" "${WORK}/vcm_antes_sigterm.py" antes_sigterm
+MSG_FFPLAY='fix: receiver fecha o ffplay no SIGTERM'
+REF_FFPLAY=$(versao_antes "${MSG_FFPLAY}" avtp_network/receiver.py "${WORK}/receiver_antes_ffplay.py")
+esperar "receiver trata SIGTERM e fecha o ffplay (close) uma vez" chk_pytest_receiver "${REPO}/avtp_network/receiver.py" novo
+negativo "receiver trata SIGTERM (contra ${REF_FFPLAY})" chk_pytest_receiver "${WORK}/receiver_antes_ffplay.py" antes_ffplay
 
 echo; echo "== 1b. dependências (0_install_dependencies.sh)"
 esperar "0_install instala ffmpeg (ffplay do receiver)" chk_ffmpeg 0_install_dependencies.sh
@@ -377,6 +391,10 @@ REF_PGREP=$(versao_antes "${MSG_SIGTERM}" 2_down_environment.sh "${WORK}/2_down_
 run_down "${WORK}/2_down_antes_pgrep.sh" antes_pgrep
 esperar "descida mata só o python de cada módulo (não os 2 sudo)" chk_down_pgrep_python novo
 negativo "kill só no python (contra ${REF_PGREP}, que mata os sudo também)" chk_down_pgrep_python antes_pgrep
+versao_antes "${MSG_FFPLAY}" 2_down_environment.sh "${WORK}/2_down_antes_ffplay.sh" > /dev/null
+run_down "${WORK}/2_down_antes_ffplay.sh" antes_ffplay
+esperar "descida fecha o ffplay órfão (sudo pkill depois do receiver)" chk_down_pkill_ffplay novo
+negativo "pkill do ffplay na descida (contra ${REF_FFPLAY})" chk_down_pkill_ffplay antes_ffplay
 esperar "descida espera 10 s pelo cliente antes do kill -9 ($(chk_down_espera novo; cat "${EVID}/down_novo_espera.txt"))" chk_down_espera novo
 # Negativo da espera: a versão logo antes da correção do laço (já com sudo kill -0,
 # mas 10 × 0,2 s = 2 s). Antes do commit existir, essa versão é o HEAD.

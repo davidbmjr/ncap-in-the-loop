@@ -88,6 +88,10 @@ if [ -n "$RECEIVER_PID" ]; then
 else
     echo "AVTP receiver process not found."
 fi
+# Garantia: fecha a janela do ffplay se o receiver não a fechou (antes, um
+# receiver morto pelo SIGTERM deixava o ffplay órfão).
+# O [m] impede que o padrão case com a linha de comando do próprio "sudo pkill".
+sudo pkill -f 'AVTP Live Strea[m]' 2>/dev/null || true
 
 
 

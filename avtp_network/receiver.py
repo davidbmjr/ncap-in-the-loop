@@ -166,6 +166,8 @@ class ReceiverState:
                     self.ffplay_proc.stdin.close()
                 self.ffplay_proc.terminate()
                 self.ffplay_proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.ffplay_proc.kill()  # o ffplay não saiu em 1 s
             except Exception:
                 pass
 
@@ -208,12 +210,24 @@ def run(args):
 
 
 
-    def _sigint_handler(sig, frame):
+    def _stop_handler(sig, frame):
+        """SIGINT (Ctrl-C) e SIGTERM (2_down_environment.sh): encerra uma vez só.
+
+        Os sinais seguintes são ignorados, para não interromper o close(). Levantar
+        KeyboardInterrupt tira o laço do recvfrom (com o cliente parado não chegam
+        mais pacotes) e garante o finally: state.close() fecha o ffplay.
+        """
         nonlocal stop_requested
+        if stop_requested:
+            return
         stop_requested = True
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise KeyboardInterrupt
 
 
-    signal.signal(signal.SIGINT, _sigint_handler)
+    signal.signal(signal.SIGINT, _stop_handler)
+    signal.signal(signal.SIGTERM, _stop_handler)
 
     print("  Listening for AVTP MPEG-TS stream... (Ctrl-C to quit)\n")
 

@@ -107,6 +107,18 @@ esperar "cliente e controles medem o monitor (sem tk.winfo_screen*)" \
 negativo "janelas pelo monitor (contra ${REF_J})" \
     chk_janelas_usam_layout "${WORK}/ccm_antes_janelas.py" "${WORK}/vcm_antes_janelas.py"
 
+echo; echo "== 2. F1/F2/F3: 100% -> 75% -> 50% -> oculto -> 100%, com notificação"
+mutante gui/layout.py "${WORK}/layout_sem_oculto.py" \
+    "    ESTADOS = (1.0, 0.75, 0.5, 0.0)" "    ESTADOS = (1.0, 0.75, 0.5)"
+negativo "ciclo dos painéis passa pelo oculto (mutante: sem o estado oculto)" \
+    pytest_com tests/test_layout.py layout_sem_oculto LAYOUT_PATH="${WORK}/layout_sem_oculto.py"
+esperar "F1/F2/F3 percorrem os estados e a notificação não é apagada no quadro seguinte" \
+    pytest_com tests/test_teclas_visualizacao.py teclas
+MSG_PAINEIS='feat: F1/F2/F3 percorrem 100/75/50%/oculto'
+REF_P=$(versao_antes "${MSG_PAINEIS}" gui/keyboard_control.py "${WORK}/kctrl_antes_paineis.py")
+negativo "teclas F1/F2/F3 e notificação (contra ${REF_P})" \
+    pytest_com tests/test_teclas_visualizacao.py teclas_antes_paineis KCTRL_PATH="${WORK}/kctrl_antes_paineis.py"
+
 echo
 if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/visualizacao/)"
 else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/visualizacao/)"; fi

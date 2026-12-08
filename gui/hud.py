@@ -38,7 +38,9 @@ Use ARROWS or WASD keys for control.
     CTRL + +     : increments the start time of the replay by 1 second (+SHIFT = 10 seconds)
     CTRL + -     : decrements the start time of the replay by 1 second (+SHIFT = 10 seconds)
 
-    F1           : toggle HUD
+    F1           : info panel 100% > 75% > 50% > hidden
+    F2           : CAN traffic panel 100% > 75% > 50% > hidden
+    F3           : AVTP camera thumbnail 100% > 75% > 50% > hidden
     H/?          : toggle help
     ESC          : quit
 """
@@ -51,6 +53,7 @@ import carla
 import pygame
 
 from gui.functions import *
+from gui.layout import CicloPainel
 from gui.text import *
 
 class HUD(object):
@@ -62,13 +65,19 @@ class HUD(object):
         default_font = 'ubuntumono'
         mono = default_font if default_font in fonts else fonts[0]
         mono = pygame.font.match_font(mono)
-        self._font_mono = pygame.font.Font(mono, 12 if os.name == 'nt' else 24)
+        self._mono_path = mono
+        self._mono_base = 12 if os.name == 'nt' else 24
+        self._fonts_mono = {}
+        self._font_mono = self._font_mono_escala(1.0)
         self._notifications = FadingText(font, (width, 40), (0, height - 40))
         self.help = HelpText(pygame.font.Font(mono, 16), width, height)
         self.server_fps = 0
         self.frame = 0
         self.simulation_time = 0
-        self._show_info = True
+        # F1/F2/F3: 100% -> 75% -> 50% -> oculto (escala o tamanho do painel)
+        self.painel_info = CicloPainel('Informações')
+        self.painel_can = CicloPainel('Tráfego CAN')
+        self.painel_camera = CicloPainel('Câmera AVTP (miniatura)')
         self._info_text = []
         self._server_clock = pygame.time.Clock()
 
@@ -81,9 +90,20 @@ class HUD(object):
         self.frame = timestamp.frame
         self.simulation_time = timestamp.elapsed_seconds
 
+    def _font_mono_escala(self, escala):
+        tamanho = max(8, int(round(self._mono_base * escala)))
+        if tamanho not in self._fonts_mono:
+            self._fonts_mono[tamanho] = pygame.font.Font(self._mono_path, tamanho)
+        return self._fonts_mono[tamanho]
+
+    def ciclar_painel(self, painel):
+        """Avança o painel (F1/F2/F3) e notifica o novo estado."""
+        painel.avancar()
+        self.notification(painel.notificacao())
+
     def tick(self, world, clock):
         self._notifications.tick(world, clock)
-        if not self._show_info:
+        if not self.painel_info.visivel:
             return
         t = world.player.get_transform()
         v = world.player.get_velocity()
@@ -156,7 +176,7 @@ class HUD(object):
         self._ackermann_control = ackermann_control
 
     def toggle_info(self):
-        self._show_info = not self._show_info
+        self.ciclar_painel(self.painel_info)
 
     def notification(self, text, seconds=2.0):
         self._notifications.set_text(text, seconds=seconds)
@@ -165,9 +185,11 @@ class HUD(object):
         self._notifications.set_text('Error: %s' % text, (255, 0, 0))
 
     def render(self, display):
-        if self._show_info:
-            line_height = self._font_mono.get_linesize()
-            bar_h_offset = 8 + self._font_mono.size('Hand brake:')[0] + 4
+        if self.painel_info.visivel:
+            escala = self.painel_info.escala
+            fonte = self._font_mono_escala(escala)
+            line_height = fonte.get_linesize()
+            bar_h_offset = 8 + fonte.size('Hand brake:')[0] + 4
             bar_width = bar_h_offset - 8
             info_surface = pygame.Surface((bar_h_offset + bar_width + 16, self.dim[1]))
             info_surface.set_alpha(100)
@@ -178,7 +200,7 @@ class HUD(object):
                     break
                 if isinstance(item, list):
                     if len(item) > 1:
-                        points = [(x + 8, v_offset + 8 + (1.0 - y) * 30) for x, y in enumerate(item)]
+                        points = [(x * escala + 8, v_offset + 8 + (1.0 - y) * 30 * escala) for x, y in enumerate(item)]
                         pygame.draw.lines(display, (255, 136, 0), False, points, 2)
                     item = None
                     v_offset += line_height
@@ -197,7 +219,7 @@ class HUD(object):
                         pygame.draw.rect(display, (255, 255, 255), rect)
                     item = item[0]
                 if item:  # At this point has to be a str.
-                    surface = self._font_mono.render(item, True, (255, 255, 255))
+                    surface = fonte.render(item, True, (255, 255, 255))
                     display.blit(surface, (8, v_offset))
                 v_offset += line_height
         self._notifications.render(display)

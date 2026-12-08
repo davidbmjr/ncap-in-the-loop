@@ -61,3 +61,29 @@ def test_monitor_env():
     assert layout.monitor_env("D", 2, environ={"D": "1"}) == 1
     for invalido in ("2", "-1", "x"):
         assert layout.monitor_env("D", 2, environ={"D": invalido}) == 0
+
+
+# --- ciclos -------------------------------------------------------------------
+
+def test_ciclo_painel_completo():
+    p = layout.CicloPainel("Tráfego CAN")
+    vistos = [(p.escala, p.visivel, p.rotulo)]
+    for _ in range(4):
+        p.avancar()
+        vistos.append((p.escala, p.visivel, p.rotulo))
+    assert vistos == [
+        (1.0, True, "100%"),
+        (0.75, True, "75%"),
+        (0.5, True, "50%"),
+        (0.0, False, "oculto"),
+        (1.0, True, "100%"),  # volta ao início
+    ]
+
+
+def test_ciclo_painel_notificacao():
+    p = layout.CicloPainel("Informações")
+    p.avancar()
+    assert p.notificacao() == "Informações: 75%"
+    p.avancar()
+    p.avancar()
+    assert p.notificacao() == "Informações: oculto"

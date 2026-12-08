@@ -6,6 +6,7 @@
   ficava 1920x600, larga demais, e o CARLA (FOV horizontal) perdia o vertical.
 - escala_env / monitor_env: leem CARLA_WIN_SCALE, CONTROLS_WIN_SCALE,
   CARLA_WIN_DISPLAY e CONTROLS_WIN_DISPLAY, voltando ao padrão se inválidas.
+- CicloPainel: F1/F2/F3 percorrem 100% -> 75% -> 50% -> oculto -> 100%.
 """
 import os
 
@@ -56,3 +57,32 @@ def tamanho_janela(tamanhos_monitores, escala, monitor=0):
         monitor = 0
     largura, altura = tamanhos_monitores[monitor]
     return max(1, int(round(largura * escala))), max(1, int(round(altura * escala)))
+
+
+class CicloPainel:
+    """Estados de um painel: 100% -> 75% -> 50% -> oculto -> 100%."""
+
+    ESTADOS = (1.0, 0.75, 0.5, 0.0)
+
+    def __init__(self, nome):
+        self.nome = nome
+        self._indice = 0
+
+    @property
+    def escala(self):
+        return self.ESTADOS[self._indice]
+
+    @property
+    def visivel(self):
+        return self.escala > 0.0
+
+    @property
+    def rotulo(self):
+        return "oculto" if not self.visivel else f"{int(round(self.escala * 100))}%"
+
+    def avancar(self):
+        self._indice = (self._indice + 1) % len(self.ESTADOS)
+        return self.escala
+
+    def notificacao(self):
+        return f"{self.nome}: {self.rotulo}"

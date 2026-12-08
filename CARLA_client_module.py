@@ -135,18 +135,17 @@ def game_loop(args):
                 return
             world.tick(clock)
             world.render(display)
-            if getattr(world, "show_can", True):
-                can_display.render(display)
+            # F2: tráfego CAN e F3: miniatura da câmera (100% / 75% / 50% / oculto)
+            if hud.painel_can.visivel:
+                can_display.render(display, escala=hud.painel_can.escala)
             # Render PiP last so it sits above all other overlays.
-            
-            if world.rgb_camera_sensor is not None and getattr(world, "show_pip", True):
-
+            if world.rgb_camera_sensor is not None and hud.painel_camera.visivel:
+                escala_pip = hud.painel_camera.escala
                 disp_w, disp_h = display.get_size()
-              
-                pip_w = world.rgb_camera_sensor.DISPLAY_WIDTH
-                pip_h = world.rgb_camera_sensor.DISPLAY_HEIGHT
+                pip_w = int(world.rgb_camera_sensor.DISPLAY_WIDTH * escala_pip)
+                pip_h = int(world.rgb_camera_sensor.DISPLAY_HEIGHT * escala_pip)
                 world.rgb_camera_sensor.render(
-                    display, pos=(disp_w - pip_w - 10, disp_h - pip_h - 10)
+                    display, pos=(disp_w - pip_w - 10, disp_h - pip_h - 10), escala=escala_pip
                 )
             pygame.display.flip()
 

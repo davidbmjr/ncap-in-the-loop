@@ -25,7 +25,14 @@ PROPOSTAS = ("TIMEOUT_S", "PASSO_S", "PASSOS_MEDICAO", "AQUECIMENTO_PASSOS", "RE
              "CCRS_TOL_GUINADA_GRAUS_S", "CCRS_VELOCIDADE_PADRAO_KMH", "CCRS_SETPOINT_ACIMA_KMH",
              "CCRS_ALVO_BLUEPRINT", "CCRS_ALVO_FREIO_DE_MAO", "CCRS_A_ACEL", "CCRS_T_ESTAB_S", "CCRS_FOLGA_M",
              "CCRS_COMPRIMENTOS_M", "CCRS_TETO_EXTRA_S", "CCRS_PARADO_KMH", "REPETICOES_N",
-             "REPETICAO_TOL_KMH", "REPETICAO_TOL_PASSOS")
+             "REPETICAO_TOL_KMH", "REPETICAO_TOL_PASSOS",
+             # Etapa 4: radar
+             "RADAR_CICLO_OBJETOS_MS", "RADAR_AZIMUTE_GRAUS", "RADAR_POSICAO", "RADAR_RCS_DBM2",
+             "RADAR_PARADO_M_S", "RADAR_INTERFACE_VERSION", "RADAR_SORT_INDEX", "RADAR_VERSAO_EXTENDED_RANGE",
+             "RADAR_VERSAO_COUNTRY_CODE", "TOL_RADAR")
+# Etapa 4: constantes do radar que vêm do PDF (citam a seção ou a tabela na mesma linha)
+DO_PDF_RADAR = ("RADAR_CICLO_OBJETOS_FAIXA_MS", "RADAR_CICLO_ESTADO_MS", "RADAR_MAX_OBJETOS",
+                "RADAR_MEAS_COUNTER_MODULO", "RADAR_ALCANCE_M", "RADAR_VERSAO")
 
 
 def test_tipos_e_faixas():
@@ -117,3 +124,12 @@ def test_shutdown_que_falha_nao_impede_os_outros():
     bons = FakeBus("socketcan", "vcan2")
     erros = barramento.fechar({"veiculo": Ruim("socketcan", "vcan0"), "radar": bons})
     assert len(erros) == 1 and bons.fechado
+
+
+def test_constantes_do_radar_citam_o_pdf():
+    linhas = CONFIG_FONTE.read_text(encoding="utf-8").splitlines()
+    for nome in DO_PDF_RADAR:
+        linha = next(l for l in linhas if re.match(r"%s\s*=" % nome, l))
+        assert re.search(r"§|Tab\. \d+|Fig\. \d+", linha), "%s não cita o PDF" % nome
+    lo, hi = config.RADAR_CICLO_OBJETOS_FAIXA_MS
+    assert lo <= config.RADAR_CICLO_OBJETOS_MS <= hi

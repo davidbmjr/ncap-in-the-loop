@@ -308,7 +308,7 @@ def test_run_ccrs_publica_o_radar_e_ao_passo_ve_o_estado_gerado(db):
     por_meas = {h["meas"]: h["j"] for h in rd["historico"]}
     status = decodificar(db, bus.enviados, 0x60A)
     gerais = decodificar(db, bus.enviados, 0x60B)
-    assert len(status) == len(gerais)
+    assert len(status) == len(gerais) >= rd["ciclos_objetos"] - 1 > 100     # a última lista pode não sair
     for s, g in zip(status, gerais):
         assert abs(g["Obj_DistLong"] - gerado[por_meas[s["Obj_MeasCounter"]]]) <= 0.2
     assert "radar:" in run.descrever(r)

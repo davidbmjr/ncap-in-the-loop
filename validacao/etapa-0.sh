@@ -187,7 +187,8 @@ chk_preserve() { # os dois módulos e a instrução do receiver usam --preserve-
     local sb; sb=$(sb_up "$1")
     grep "CARLA_client_module.py" "${sb}/sudo.log" | grep -qF -- "sudo ${PRESERVE} " \
         && grep "vehicle_controls_module.py" "${sb}/sudo.log" | grep -qF -- "sudo ${PRESERVE} " \
-        && grep "receiver.py" "${sb}/saida.txt" | grep -qF -- "sudo ${PRESERVE} ip netns exec receiver"
+        && grep "receiver.py" "${sb}/saida.txt" | grep -qF -- "sudo ${PRESERVE} ip netns exec receiver" \
+        && grep "receiver.py" "${sb}/saida.txt" | grep -qE -- "-o logs/\"?$"
 }
 chk_read() {     # o read -p não trava com stdin fechado: termina e chega ao fim
     local sb; sb=$(sb_up "$1"); local rc; rc=$(cat "${sb}/rc")
@@ -271,7 +272,7 @@ cp "$(sb_up com_conda)/logs/carla_client.log" "${EVID}/up_com_conda_carla_client
 cp "$(sb_up com_conda)/logs/vehicle_controls.log" "${EVID}/up_com_conda_vehicle_controls.log" 2>/dev/null
 esperar "logs dos módulos em logs/ e terminal sem [TX MPEG-TS]" chk_logs com_conda
 negativo "logs em logs/" chk_logs antigo_com_conda
-esperar "módulos e receiver com sudo ${PRESERVE}" chk_preserve com_conda
+esperar "módulos e receiver com sudo ${PRESERVE}; receiver grava em logs/" chk_preserve com_conda
 negativo "sudo --preserve-env" chk_preserve antigo_com_conda
 esperar "veth-s antigo apagado antes do setup.sh" chk_veth_up com_conda
 negativo "veth-s apagado antes do setup.sh" chk_veth_up antigo_com_conda

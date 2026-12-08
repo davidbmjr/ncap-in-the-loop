@@ -1,7 +1,7 @@
-"""Mede o tempo real de cada world.tick() em modo síncrono (Etapa 1).
+"""Mede o laço de cada passo em modo síncrono e publica o estado do ego no CAN (Etapas 1 e 2).
 
 Uso:  python -m ncap.run [--cenario parado|andando] [--passos N] [--realtime]
-                         [--bus vcan|valuecan] [--passo S] [--json ARQ]
+                         [--bus vcan|valuecan] [--passo S] [--sem-ponte] [--json ARQ]
 
 O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   1. guarda as configurações do mundo e recusa um servidor que já esteja em
@@ -9,8 +9,12 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   2. carrega o mapa (Town04) se for outro; o mapa NÃO volta ao anterior no fim;
   3. liga o modo síncrono com o passo do config.py e no_rendering_mode=True;
   4. cria só o ego (role_name "hero"), parado ou com acelerador constante;
-  5. roda N passos e mede cada tick; com --realtime, espera o prazo de cada
-     passo no relógio e conta os atrasos (overruns);
+  5. roda N passos e mede cada tick e o laço inteiro; com --realtime, espera o
+     prazo de cada passo no relógio e conta os atrasos (overruns);
+     a ponte (ncap/ponte.py, Etapa 2; desligada com --sem-ponte) publica o estado
+     no barramento do veículo. Ordem de cada passo (plano da Etapa 2, D2):
+       [prazo] -> envia os quadros pendentes -> tick -> lê o estado e codifica
+     (a espera pelo 0x0A0 da ECU entra entre o envio e o tick, na Etapa 6);
   6. no finally (também no Ctrl+C e no SIGTERM): destrói o ego e restaura as
      configurações originais, com os sinais ignorados durante a limpeza.
 
@@ -28,6 +32,7 @@ import time
 import carla
 
 from ncap import barramento, config, estatisticas, estabilizacao, maquina, reta
+from ncap.ponte import Ponte
 from ncap import servidor as servidor_local
 from ncap.tempo_real import RelogioTempoReal
 
@@ -92,8 +97,13 @@ def limpar(world, original, atores, configurou, log):
             signal.signal(s, h)
 
 
-def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print):
-    """Uma medição. Devolve o dicionário do relatório."""
+def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print, bus=None, ao_passo=None):
+    """Uma medição. Devolve o dicionário do relatório.
+
+    bus: barramento do veículo; com ele (e sem --sem-ponte), a ponte publica o estado.
+    ao_passo(j, ego): chamado logo depois de a ponte ler o estado da transmissão j
+    (j = 0 antes do 1º passo); fora do tempo medido. Para os testes.
+    """
     world = client.get_world()
     original = world.get_settings()
     if original.synchronous_mode:
@@ -104,6 +114,9 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
     try:
         if _nome_mapa(world) != op.mapa:
             log("carregando o mapa %s (estava %s)..." % (op.mapa, _nome_mapa(world)))
+            log("AVISO: load_world num servidor que já rodou o run.py pode derrubar o CARLA 0.9.15 "
+                "(problema conhecido). Prefira reiniciar: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh "
+                "(o up_ncap já sobe no %s)." % config.MAPA)
             world = client.load_world(op.mapa)
             carregou = True
         ajustes = world.get_settings()
@@ -124,27 +137,44 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
                 config.ESTABILIZACAO_TETO_PASSOS, relogio=relogio)
             log("estabilização depois do mapa: %d ticks em %.1f s (máx %.2f ms)%s" % (
                 estab["n"], estab["segundos"], estab["max_ms"], " TETO ATINGIDO" if estab["teto_atingido"] else ""))
+        ponte = None
+        if bus is not None and not op.sem_ponte:
+            ponte = Ponte(bus, op.passo, relogio=relogio)
+            ponte.preparar(ego)
         if op.cenario == "andando":
             ego.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
         inicio = ego.get_location()
+        if ponte:
+            ponte.atualizar(ego)       # quadros da 1ª transmissão: o estado de agora
+            if ao_passo:
+                ao_passo(0, ego)
 
-        log("medindo %d passos de %.0f ms (%s, %s)..." % (
-            op.passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre"))
-        tempos, atrasos = [], []
+        log("medindo %d passos de %.0f ms (%s, %s, %s)..." % (
+            op.passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre",
+            "ponte no %s" % getattr(bus, "channel_info", "barramento do veículo") if ponte else "sem ponte"))
+        tempos, lacos, atrasos = [], [], []
         rt = RelogioTempoReal(op.passo, relogio=relogio, dormir=dormir) if op.realtime else None
         if rt:
             rt.iniciar()
-        for _ in range(op.passos):
+        for i in range(op.passos):
+            inicio_laco = relogio()
+            if ponte:
+                ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
             t0 = relogio()
             world.tick()
             tempos.append(relogio() - t0)
+            if ponte:
+                ponte.atualizar(ego)
+            lacos.append(relogio() - inicio_laco)
+            if ao_passo:
+                ao_passo(i + 1, ego)
             if rt:
                 atrasos.append(rt.esperar_proximo())
 
         v = ego.get_velocity()
         fim = ego.get_location()
         r = relatorio(client, world, op, tempos, atrasos, rt, indice,
-                      math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio))
+                      math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2), fim.distance(inicio), lacos, ponte)
         r["mapa_carregado"] = carregou
         r["estabilizacao_mapa"] = estab
         return r
@@ -152,8 +182,9 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         limpar(world, original, atores, configurou, log)
 
 
-def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distancia):
+def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distancia, lacos=None, ponte=None):
     aq = op.aquecimento
+    lacos = lacos if lacos else tempos
     r = {
         "data": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "mapa": _nome_mapa(world),
@@ -167,6 +198,10 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         # ticks que, sozinhos, já passaram do passo (no tempo real seriam atraso certo)
         "acima_do_passo": sum(1 for t in tempos[aq:] if t > op.passo),
         "acima_do_passo_aquecimento": sum(1 for t in tempos[:aq] if t > op.passo),
+        # laço completo (envio + tick + leitura + codificação): o que o critério da Etapa 2 olha
+        "laco": estatisticas.resumo(lacos[aq:]),
+        "laco_acima_do_passo": sum(1 for t in lacos[aq:] if t > op.passo),
+        "ponte": ponte.resumo(aq) if ponte else None,
         "tempo_real": None,
         "ego": {"blueprint": op.blueprint, "spawn_indice": indice,
                 "velocidade_final_m_s": velocidade, "distancia_m": distancia},
@@ -176,6 +211,7 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         "bus": op.bus,
         "maquina": maquina.estado(),
         "amostras_ms": [round(t * 1000.0, 4) for t in tempos],
+        "amostras_laco_ms": [round(t * 1000.0, 4) for t in lacos],
     }
     if rt:
         r["tempo_real"] = dict(
@@ -199,6 +235,13 @@ def descrever(r):
              % (r["cenario"], r["modo"], r["mapa"], r["passo_s"] * 1000, t["media_ms"], t["p50_ms"],
                 t["p95_ms"], t["p99_ms"], t["max_ms"], t["n"]))
     linha += " | > passo: %d" % r["acima_do_passo"]
+    if r.get("laco"):
+        linha += " | laço: p99 %.2f, máx %.2f ms, > passo %d" % (
+            r["laco"]["p99_ms"], r["laco"]["max_ms"], r["laco_acima_do_passo"])
+    if r.get("ponte"):
+        p = r["ponte"]
+        linha += " | ponte: %d transmissões, %d erros de envio, saturações %s" % (
+            p["transmissoes"], p["erros_envio"], p["saturacoes"] or "nenhuma")
     if r["tempo_real"]:
         linha += " | overruns %d (%d após o aquecimento), atraso máx %.2f ms" % (
             r["tempo_real"]["overruns"], r["tempo_real"]["overruns_apos_aquecimento"],
@@ -216,6 +259,8 @@ def argumentos(argv=None):
     p.add_argument("--bus", choices=barramento.opcoes(), default=config.BUS_PADRAO,
                    help="vcan (vcan0 + vcan2) ou valuecan (ainda não implementado)")
     p.add_argument("--passo", type=float, default=config.PASSO_S, help="passo fixo em s")
+    p.add_argument("--sem-ponte", action="store_true",
+                   help="não publica o estado do ego no CAN (mede só o tick, como na Etapa 1)")
     p.add_argument("--mapa", default=config.MAPA)
     p.add_argument("--host", default=config.HOST)
     p.add_argument("--porta", type=int, default=config.PORTA)
@@ -248,7 +293,7 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
     try:
         client = (fabrica_cliente or carla.Client)(op.host, op.porta)
         client.set_timeout(config.TIMEOUT_S)
-        r = executar(client, op)
+        r = executar(client, op, bus=barramentos.get("veiculo"))
     except ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return SERVIDOR_SINCRONO

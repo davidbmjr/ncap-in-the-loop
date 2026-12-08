@@ -59,7 +59,31 @@ class Ator:
         return Vetor(x=float(self.mundo.ticks))
 
     def get_velocity(self):
-        return Vetor(x=3.0, y=4.0)
+        # cresce com os ticks: o teste da ordem do laço vê de qual tick veio o estado enviado
+        return Vetor(x=float(self.mundo.ticks), y=0.0)
+
+    # o que a ponte (Etapa 2) lê
+    def get_transform(self):
+        return SimpleNamespace(get_forward_vector=lambda: Vetor(1.0, 0.0, 0.0),
+                               get_right_vector=lambda: Vetor(0.0, 1.0, 0.0))
+
+    def get_angular_velocity(self):
+        return Vetor()
+
+    def get_acceleration(self):
+        return Vetor()
+
+    def get_control(self):
+        return SimpleNamespace(throttle=0.0, steer=0.0, brake=0.0, hand_brake=False, reverse=False,
+                               manual_gear_shift=False, gear=1)
+
+    def get_light_state(self):
+        return 0
+
+    def get_physics_control(self):
+        roda = SimpleNamespace(position=Vetor(0.0, -80.0, 0.0), max_steer_angle=70.0)
+        roda2 = SimpleNamespace(position=Vetor(0.0, 80.0, 0.0), max_steer_angle=70.0)
+        return SimpleNamespace(wheels=[roda, roda2, roda, roda2])
 
     def destroy(self):
         if self.mundo.falha_no_destroy:
@@ -311,9 +335,14 @@ def test_sigterm_repetido_nao_interrompe_a_limpeza():
 # --- main: códigos de saída e --bus ----------------------------------------------------------
 
 class FakeBus:
-    def __init__(self, interface, channel):
+    def __init__(self, interface=None, channel=None, mundo=None):
         self.channel = channel
         self.fechado = False
+        self.mundo = mundo
+        self.enviados = []           # (ticks do mundo no envio, quadro)
+
+    def send(self, msg):
+        self.enviados.append((self.mundo.ticks if self.mundo else None, msg))
 
     def shutdown(self):
         self.fechado = True
@@ -374,3 +403,96 @@ def test_help_lista_as_opcoes_do_bus(capsys):
 def test_passos_menor_que_o_aquecimento_e_recusado():
     with pytest.raises(SystemExit):
         run.argumentos(["--passos", "5", "--aquecimento", "20"])
+
+
+# --- Etapa 2: a ponte no laço --------------------------------------------------------------
+
+def test_ponte_envia_antes_do_tick_o_estado_do_tick_anterior():
+    """Ordem do laço (D2): envia -> tick -> lê. O quadro do passo i sai antes do tick i e
+    traz o estado lido depois do tick anterior (no 1º, o estado depois do tick do ego)."""
+    from ncap.ponte import carregar_dbc
+    db = carregar_dbc()
+    m = Mundo()
+    bus = FakeBus(mundo=m)
+    r = executar(m, bus=bus)
+    vel = [(t, q) for t, q in bus.enviados if q.arbitration_id == 0x110]
+    assert len(vel) == 30
+    assert [t for t, _ in vel] == list(range(1, 31)), "o envio tem que vir antes do tick do passo"
+    # o fake devolve v_x = ticks (m/s): o quadro enviado com t ticks traz v = t m/s
+    for t, q in vel:
+        assert db.decode_message(0x110, q.data)["VehicleSpeed"] == pytest.approx(t * 3.6, abs=0.005)
+    assert r["ponte"]["quadros"]["0x110"] == 30 and r["ponte"]["quadros"]["0x150"] == 3
+    assert r["ponte"]["transmissoes"] == 30 and r["ponte"]["erros_envio"] == 0
+    assert r["laco"]["n"] == 25 and len(r["amostras_laco_ms"]) == 30
+
+
+def test_contador_do_0x110_sobe_1_por_passo():
+    from ncap.ponte import carregar_dbc
+    db = carregar_dbc()
+    m = Mundo()
+    bus = FakeBus(mundo=m)
+    executar(m, bus=bus)
+    cont = [db.decode_message(0x110, q.data)["VehicleSpeed_Counter"]
+            for _, q in bus.enviados if q.arbitration_id == 0x110]
+    assert cont == [k % 15 for k in range(30)]
+
+
+def test_sem_ponte_nao_envia_nada():
+    m = Mundo()
+    bus = FakeBus(mundo=m)
+    r = executar(m, "--sem-ponte", bus=bus)
+    assert bus.enviados == [] and r["ponte"] is None
+    assert r["laco"]["n"] == 25
+
+
+def test_ao_passo_recebe_o_indice_da_transmissao():
+    vistos = []
+    m = Mundo()
+    executar(m, bus=FakeBus(mundo=m), ao_passo=lambda j, ego: vistos.append((j, m.ticks)))
+    assert vistos == [(j, 1 + j) for j in range(31)]
+
+
+def test_laco_acima_do_passo_conta_o_trabalho_da_ponte():
+    """Tick de 6 ms + envio de 5 ms = laço de 11 ms: o tick sozinho não passa do passo."""
+    t = {"agora": 0.0}
+    m = Mundo()
+    tick_original = m.tick
+
+    def tick():
+        tick_original()
+        t["agora"] += 0.006
+
+    m.tick = tick
+
+    class BusLento(FakeBus):
+        def send(self, msg):
+            if msg.arbitration_id == 0x110 and self.mundo.ticks == 10:
+                t["agora"] += 0.005
+            super().send(msg)
+
+    r = executar(m, bus=BusLento(mundo=m), relogio=lambda: t["agora"])
+    assert r["acima_do_passo"] == 0
+    assert r["laco_acima_do_passo"] == 1
+    assert r["laco"]["max_ms"] == pytest.approx(11.0)
+    assert "laço: p99" in run.descrever(r)
+
+
+def test_load_world_avisa_para_reiniciar(monkeypatch):
+    monkeypatch.setattr(run.config, "ESTABILIZACAO_APOS_MAPA_S", 0.0)
+    linhas = []
+    run.executar(Cliente(Mundo(mapa="Carla/Maps/Town01")), opcoes(), log=linhas.append)
+    assert any(l.startswith("AVISO: load_world") and "down_ncap" in l for l in linhas)
+
+
+def test_main_publica_no_vcan0_por_padrao():
+    abertos = []
+    mundo = Mundo()
+
+    def fabrica(interface, channel):
+        b = FakeBus(interface, channel, mundo=mundo)
+        abertos.append(b)
+        return b
+
+    assert run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(mundo), fabrica_bus=fabrica) == 0
+    por_canal = {b.channel: len(b.enviados) for b in abertos}
+    assert por_canal["vcan0"] == 30 * 6 + 3 and por_canal["vcan2"] == 0

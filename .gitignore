@@ -197,3 +197,8 @@ ncap/dbc/ARS40X_CAN_Database*.dbc
 # HOME só do servidor do CARLA no ncap/up_ncap.sh (Engine.ini gerado e caches; Etapa 2, D4)
 .carla_home/
 docs_locais/
+
+# radar.dbc: transcrição da documentação da Continental; fora do git até decidir a licença
+ncap/dbc/radar.dbc
+# tabela do 0x201 segundo o PDF (Tab. 11), usada só no teste; mesma situação de licença do radar.dbc
+ncap/dbc/radar_pdf_0x201.json

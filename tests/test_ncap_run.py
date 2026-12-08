@@ -300,7 +300,7 @@ def test_reta_insuficiente_vale_tambem_com_spawn_explicito():
 
 
 def test_main_reta_insuficiente_sai_com_5(capsys):
-    rc = run.main(["--cenario", "andando", "--passos", "5000"],
+    rc = run.main(["--cenario", "andando", "--passos", "5000", "--sem-radar"],
                   fabrica_cliente=lambda h, p: Cliente(Mundo(curva=0.004)), fabrica_bus=FakeBus)
     assert rc == 5
     assert "--velocidade-max" in capsys.readouterr().err
@@ -327,7 +327,7 @@ def test_colisao_reprova_a_execucao(cenario):
 
 def test_main_colisao_sai_com_6_e_grava_o_json(tmp_path):
     saida = tmp_path / "r.json"
-    rc = run.main(["--passos", "30", "--json", str(saida)],
+    rc = run.main(["--passos", "30", "--json", str(saida), "--sem-radar"],
                   fabrica_cliente=lambda h, p: Cliente(Mundo(colisao_no_tick=5)), fabrica_bus=FakeBus)
     assert rc == 6
     assert json.loads(saida.read_text(encoding="utf-8"))["colisoes"]["n"] == 1
@@ -355,7 +355,7 @@ def test_mapa_errado_e_recusado_sem_load_world():
 
 
 def test_main_mapa_errado_sai_com_9(capsys):
-    rc = run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(Mundo(mapa="Carla/Maps/Town01")),
+    rc = run.main(["--passos", "30", "--sem-radar"], fabrica_cliente=lambda h, p: Cliente(Mundo(mapa="Carla/Maps/Town01")),
                   fabrica_bus=FakeBus)
     assert rc == 9
     err = capsys.readouterr().err
@@ -499,7 +499,7 @@ def test_bus_valuecan_sai_com_2_sem_chamar_o_cliente(capsys):
 def test_bus_indisponivel_sai_com_4():
     def fabrica(interface, channel):
         raise OSError("No such device")
-    assert run.main(["--passos", "30"], fabrica_cliente=lambda *a: None, fabrica_bus=fabrica) == 4
+    assert run.main(["--passos", "30", "--sem-radar"], fabrica_cliente=lambda *a: None, fabrica_bus=fabrica) == 4
 
 
 def test_main_grava_o_json_e_fecha_os_barramentos(tmp_path):
@@ -511,7 +511,7 @@ def test_main_grava_o_json_e_fecha_os_barramentos(tmp_path):
         return b
 
     saida = tmp_path / "r.json"
-    rc = run.main(["--passos", "30", "--json", str(saida)],
+    rc = run.main(["--passos", "30", "--json", str(saida), "--sem-radar"],
                   fabrica_cliente=lambda h, p: Cliente(Mundo()), fabrica_bus=fabrica)
     assert rc == 0
     r = json.loads(saida.read_text(encoding="utf-8"))
@@ -521,13 +521,13 @@ def test_main_grava_o_json_e_fecha_os_barramentos(tmp_path):
 
 
 def test_main_servidor_sincrono_sai_com_3():
-    rc = run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(Mundo(Settings(True, 0.05))),
+    rc = run.main(["--passos", "30", "--sem-radar"], fabrica_cliente=lambda h, p: Cliente(Mundo(Settings(True, 0.05))),
                   fabrica_bus=FakeBus)
     assert rc == 3
 
 
 def test_main_ctrl_c_sai_com_130():
-    rc = run.main(["--passos", "30"],
+    rc = run.main(["--passos", "30", "--sem-radar"],
                   fabrica_cliente=lambda h, p: Cliente(Mundo(falha_no_tick=(4, KeyboardInterrupt()))),
                   fabrica_bus=FakeBus)
     assert rc == 130
@@ -633,7 +633,7 @@ def test_main_publica_no_vcan0_por_padrao():
         abertos.append(b)
         return b
 
-    assert run.main(["--passos", "30"], fabrica_cliente=lambda h, p: Cliente(mundo), fabrica_bus=fabrica) == 0
+    assert run.main(["--passos", "30", "--sem-radar"], fabrica_cliente=lambda h, p: Cliente(mundo), fabrica_bus=fabrica) == 0
     por_canal = {b.channel: len(b.enviados) for b in abertos}
     assert por_canal["vcan0"] == 30 * 6 + 3 and por_canal["vcan2"] == 0
 

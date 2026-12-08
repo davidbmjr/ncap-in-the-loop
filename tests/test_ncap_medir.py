@@ -221,7 +221,7 @@ def test_renderizacao_e_repassada_ao_run(monkeypatch, tmp_path):
     class Para(Exception):
         pass
 
-    def executar(client, op, log, bus):
+    def executar(client, op, log, bus, bus_radar=None):    # Etapa 4: o radar entrou na chamada
         vistos.append(op.renderizacao)
         raise Para
 
@@ -245,3 +245,41 @@ def test_resumo_mostra_tempo_no_ar_e_cpu_do_servidor_no_inicio_e_no_fim():
 def test_resumo_sem_uso_do_servidor_nao_quebra():
     texto = medir.texto_resumo(relatorio(estado(), estado(), [medicao([2.0, 3.0, 2.5, 4.0])]))
     assert "servidor (início): tempo no ar desconhecido" in texto
+
+
+# --- Etapa 4: o radar no laço medido -------------------------------------------------------------
+
+def test_radar_e_sem_radar_repassados_ao_run(monkeypatch, tmp_path):
+    assert medir.argumentos([]).sem_radar is False
+    vistos = []
+
+    class Para(Exception):
+        pass
+
+    def executar(client, op, log, bus, bus_radar=None):
+        vistos.append((op.sem_radar, bus_radar))
+        raise Para
+
+    monkeypatch.setattr(medir.run, "executar", executar)
+    with pytest.raises(Para):
+        medir.medir(None, 0.010, 30, str(tmp_path), print, bus_radar="vcan2")
+    with pytest.raises(Para):
+        medir.medir(None, 0.010, 30, str(tmp_path), print, bus_radar="vcan2", sem_radar=True)
+    assert vistos == [(False, "vcan2"), (True, "vcan2")]
+
+
+def test_resumo_mostra_o_custo_do_radar():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8])
+    e = {"n": 70, "media_ms": 0.05, "p50_ms": 0.05, "p95_ms": 0.08, "p99_ms": 0.09, "max_ms": 0.2}
+    for r in m["resultados"]:
+        r["radar"] = {"leitura": e, "codificacao": e, "envio": e, "getters": {"get_snapshot": e},
+                      "quadros": {"0x201": 1, "0x60A": 70}, "ciclos_objetos": 70, "objetos_max": 0,
+                      "saturacoes": {}, "erros_envio": 0}
+    texto = medir.texto_resumo(relatorio_laco(m))
+    assert "custo do radar em parado_livre_10ms" in texto and "get_snapshot" in texto
+    assert "ciclos 70" in texto
+
+
+def test_resumo_sem_radar_diz_que_esta_desligado():
+    texto = medir.texto_resumo(relatorio_laco(medicao_laco([1.5, 1.6, 1.7, 1.8])))
+    assert "radar desligado (--sem-radar)" in texto

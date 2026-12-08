@@ -115,6 +115,9 @@ class Ponte:
         self.max_steer = None
         self.tempos = {"leitura": [], "codificacao": [], "envio": []}
         self.getters = {}
+        self.luzes = None             # último LightState lido (repetido entre as leituras)
+        self.leituras_luzes = 0
+        self.repeticoes_luzes = 0
 
     # -- preparação (uma vez, depois de criar o ego) --
     def preparar(self, ego):
@@ -160,7 +163,13 @@ class Ponte:
             e["Reverse"] = int(bool(c.reverse))
             e["ManualGear"] = int(bool(c.manual_gear_shift))
         if ID_CARROCERIA in ids:
-            e["LightState"] = int(self._get("get_light_state", ego.get_light_state))
+            # RPC: só a cada PERIODO_LEITURA_LUZES_MS; nos outros 0x150, o último valor lido
+            if self.luzes is None or agenda(self.j, self.passo, config.PERIODO_LEITURA_LUZES_MS):
+                self.luzes = int(self._get("get_light_state", ego.get_light_state))
+                self.leituras_luzes += 1
+            else:
+                self.repeticoes_luzes += 1
+            e["LightState"] = self.luzes
         return e
 
     def codificar(self, estado, ids):
@@ -223,4 +232,6 @@ class Ponte:
             "codificacao": estat(self.tempos["codificacao"][aquecimento:]),
             "envio": estat(self.tempos["envio"][aquecimento:]),
             "getters": {nome: estat(ts) for nome, ts in sorted(self.getters.items())},
+            "luzes": {"periodo_leitura_ms": config.PERIODO_LEITURA_LUZES_MS,
+                      "leituras": self.leituras_luzes, "repeticoes": self.repeticoes_luzes},
         }

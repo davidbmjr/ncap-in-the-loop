@@ -33,11 +33,16 @@ limpar_tudo() {
     limpar_processos
     if work_seguro; then rm -rf "${WORK}"
     else echo "[aviso] WORK='${WORK:-}' não parece do mktemp; rm -rf não executado"; fi
+    # o tee da substituição de processo tem que gravar tudo (até o "== RESULTADO")
+    # antes de o script sair: fecha a saída e espera por ele
+    exec 1>&- 2>&-
+    [[ -n "${TEE_PID:-}" ]] && wait "${TEE_PID}" 2>/dev/null
 }
 trap limpar_tudo EXIT
 
 FALHAS=0
 exec > >(tee "${EVID}/resumo_validacao.txt") 2>&1
+TEE_PID=$!
 
 ok()     { echo "[OK]    $*"; }
 falha()  { echo "[FALHA] $*"; FALHAS=$((FALHAS + 1)); }
@@ -85,7 +90,8 @@ so_falha() {
     [[ -n "${falhas}" ]] || return 1
     for t in ${falhas}; do
         local esperado=0 e
-        for e in "$@"; do [[ "${t}" == "${e}"* ]] && esperado=1; done
+        # nome exato, ou o nome com parâmetros (test_x[14.0]); nunca só o prefixo
+        for e in "$@"; do [[ "${t}" == "${e}" || "${t}" == "${e}["* ]] && esperado=1; done
         [[ ${esperado} -eq 1 ]] || { echo "        (falha inesperada em ${t})"; return 1; }
     done
 }
@@ -101,6 +107,17 @@ negativo_pytest() {
         falha "negativo: '${nome}' falhou pelo motivo errado (veja pytest_${tag}.txt)"
     fi
 }
+
+# --- autoverificação do so_falha (nome exato, não prefixo) ---------------------
+log_falso() { printf 'FAILED tests/test_x.py::%s - AssertionError\n' "$2" > "${EVID}/pytest_autoteste_$1.txt"; }
+log_falso exato test_a
+log_falso param "test_a[14.0]"
+log_falso prefixo test_ab
+esperar "so_falha aceita o nome exato" so_falha autoteste_exato test_a
+esperar "so_falha aceita o nome com parâmetros (test_a[14.0])" so_falha autoteste_param test_a
+negativo "so_falha não aceita outro teste com o mesmo prefixo (test_ab com test_a esperado)" \
+    so_falha autoteste_prefixo test_a
+rm -f "${EVID}"/pytest_autoteste_*.txt
 
 # =============================================================================
 echo; echo "== 0. pytest tests/ (sem CARLA)"

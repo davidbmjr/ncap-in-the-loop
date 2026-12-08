@@ -94,3 +94,22 @@ def test_ciclo_fov():
     vistos = [c.fov] + [c.avancar() for _ in range(3)]
     assert vistos == [90, 110, 130, 90]
     assert c.notificacao() == "FOV da câmera: 90°"
+
+
+# --- TAB: posições da câmera no veículo ----------------------------------------
+
+def test_tab_tem_perseguicao_afastada_e_alta_depois_da_perseguicao():
+    pos = layout.posicoes_camera_veiculo(2.5, 1.5, 1.25)
+    perseguicao, afastada = pos[0], pos[1]
+    assert afastada[0] < perseguicao[0], "a nova posição tem que ficar mais atrás"
+    assert afastada[2] > perseguicao[2], "a nova posição tem que ficar mais alta"
+    assert afastada[3] < 0, "a nova posição olha para baixo (pitch negativo)"
+    assert afastada[4] == "SpringArmGhost"
+
+
+def test_tab_mantem_as_posicoes_originais():
+    pos = layout.posicoes_camera_veiculo(2.5, 1.5, 1.25)
+    assert len(pos) == 6
+    assert pos[0] == (-5.0, 0.0, 2.5, 8.0, "SpringArmGhost")
+    assert pos[2] == (2.0, 0.0, 1.625, 0.0, "Rigid")
+    assert pos[5] == (-1.0, -1.5, 0.5, 0.0, "Rigid")

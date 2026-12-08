@@ -8,6 +8,7 @@
   CARLA_WIN_DISPLAY e CONTROLS_WIN_DISPLAY, voltando ao padrão se inválidas.
 - CicloPainel: F1/F2/F3 percorrem 100% -> 75% -> 50% -> oculto -> 100%.
 - CicloFOV: F4 percorre o FOV da câmera principal 90 -> 110 -> 130 -> 90 graus.
+- posicoes_camera_veiculo: posições que o TAB percorre num veículo.
 """
 import os
 
@@ -107,3 +108,20 @@ class CicloFOV:
 
     def notificacao(self):
         return f"FOV da câmera: {self.fov}°"
+
+
+def posicoes_camera_veiculo(bound_x, bound_y, bound_z):
+    """Posições da câmera principal num veículo, na ordem do TAB.
+
+    bound_* = 0,5 m + meia dimensão da caixa do veículo. Devolve tuplas
+    (x, y, z, pitch, anexo) em metros e graus; anexo é o nome do
+    carla.AttachmentType. Eixos do CARLA: X para a frente, Z para cima.
+    """
+    return [
+        (-2.0 * bound_x, 0.0, 2.0 * bound_z, 8.0, "SpringArmGhost"),     # perseguição
+        (-4.5 * bound_x, 0.0, 3.0 * bound_z, -10.0, "SpringArmGhost"),   # perseguição afastada e alta
+        (+0.8 * bound_x, 0.0, 1.3 * bound_z, 0.0, "Rigid"),              # capô
+        (+1.9 * bound_x, 1.0 * bound_y, 1.2 * bound_z, 0.0, "SpringArmGhost"),
+        (-2.8 * bound_x, 0.0, 4.6 * bound_z, 6.0, "SpringArmGhost"),
+        (-1.0, -1.0 * bound_y, 0.4 * bound_z, 0.0, "Rigid"),
+    ]

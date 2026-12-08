@@ -142,6 +142,25 @@ negativo "CameraManager com FOV (contra ${REF_F})" \
 negativo "tecla F4 (contra ${REF_F})" \
     pytest_com tests/test_teclas_visualizacao.py teclas_antes_fov KCTRL_PATH="${WORK}/kctrl_antes_fov.py"
 
+echo; echo "== 4. TAB: perseguição afastada e alta logo depois da perseguição"
+esperar "posicoes_camera_veiculo" pytest_com tests/test_layout.py layout_tab
+mutante gui/layout.py "${WORK}/layout_tab_perto.py" \
+    "(-4.5 * bound_x, 0.0, 3.0 * bound_z, -10.0," "(-1.5 * bound_x, 0.0, 3.0 * bound_z, -10.0,"
+negativo "nova posição mais atrás (mutante: x mais perto que a perseguição)" \
+    pytest_com tests/test_layout.py layout_tab_perto LAYOUT_PATH="${WORK}/layout_tab_perto.py"
+mutante gui/layout.py "${WORK}/layout_tab_baixa.py" \
+    "(-4.5 * bound_x, 0.0, 3.0 * bound_z, -10.0," "(-4.5 * bound_x, 0.0, 1.0 * bound_z, -10.0,"
+negativo "nova posição mais alta (mutante: z abaixo da perseguição)" \
+    pytest_com tests/test_layout.py layout_tab_baixa LAYOUT_PATH="${WORK}/layout_tab_baixa.py"
+esperar "CameraManager usa as 6 posições no TAB" pytest_com tests/test_camera_fov.py camera_tab
+MSG_TAB='feat: TAB com câmera de perseguição afastada e alta'
+REF_T=$(versao_antes "${MSG_TAB}" gui/layout.py "${WORK}/layout_antes_tab.py")
+versao_antes "${MSG_TAB}" gui/camera_manager.py "${WORK}/cammgr_antes_tab.py" > /dev/null
+negativo "posições do TAB (layout contra ${REF_T})" \
+    pytest_com tests/test_layout.py layout_antes_tab LAYOUT_PATH="${WORK}/layout_antes_tab.py"
+negativo "posições do TAB (CameraManager contra ${REF_T})" \
+    pytest_com tests/test_camera_fov.py camera_antes_tab CAMMGR_PATH="${WORK}/cammgr_antes_tab.py"
+
 echo
 if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/visualizacao/)"
 else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/visualizacao/)"; fi

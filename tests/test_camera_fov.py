@@ -94,6 +94,14 @@ def test_f4_percorre_o_fov_e_recria_o_sensor_na_mesma_posicao(camera):
         assert camera.notificacoes[-1] == f"FOV da câmera: {esperado}°"
 
 
+def test_tab_percorre_as_seis_posicoes_do_veiculo(camera):
+    # perseguição, perseguição afastada e alta, capô, lateral, alta, roda
+    assert len(camera.cm._camera_transforms) == 6
+    for _ in range(6):
+        camera.cm.toggle_camera()
+    assert camera.cm.transform_index == 2
+
+
 def test_fov_sobrevive_a_troca_de_posicao(camera):
     camera.cm.proximo_fov()
     camera.cm.toggle_camera()  # TAB

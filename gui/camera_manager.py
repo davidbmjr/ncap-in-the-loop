@@ -4,7 +4,7 @@ import pygame
 import carla
 from carla import ColorConverter as cc
 
-from gui.layout import CicloFOV
+from gui.layout import CicloFOV, posicoes_camera_veiculo
 
 try:
     import numpy as np
@@ -27,12 +27,11 @@ class CameraManager(object):
         Attachment = carla.AttachmentType
 
         if not self._parent.type_id.startswith("walker.pedestrian"):
+            # TAB: perseguição, perseguição afastada e alta, capô, ... (gui/layout.py)
             self._camera_transforms = [
-                (carla.Transform(carla.Location(x=-2.0*bound_x, y=+0.0*bound_y, z=2.0*bound_z), carla.Rotation(pitch=8.0)), Attachment.SpringArmGhost),
-                (carla.Transform(carla.Location(x=+0.8*bound_x, y=+0.0*bound_y, z=1.3*bound_z)), Attachment.Rigid),
-                (carla.Transform(carla.Location(x=+1.9*bound_x, y=+1.0*bound_y, z=1.2*bound_z)), Attachment.SpringArmGhost),
-                (carla.Transform(carla.Location(x=-2.8*bound_x, y=+0.0*bound_y, z=4.6*bound_z), carla.Rotation(pitch=6.0)), Attachment.SpringArmGhost),
-                (carla.Transform(carla.Location(x=-1.0, y=-1.0*bound_y, z=0.4*bound_z)), Attachment.Rigid)]
+                (carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(pitch=pitch)),
+                 getattr(Attachment, anexo))
+                for x, y, z, pitch, anexo in posicoes_camera_veiculo(bound_x, bound_y, bound_z)]
         else:
             self._camera_transforms = [
                 (carla.Transform(carla.Location(x=-2.5, z=0.0), carla.Rotation(pitch=-8.0)), Attachment.SpringArmGhost),

@@ -161,6 +161,30 @@ negativo "posições do TAB (layout contra ${REF_T})" \
 negativo "posições do TAB (CameraManager contra ${REF_T})" \
     pytest_com tests/test_camera_fov.py camera_antes_tab CAMMGR_PATH="${WORK}/cammgr_antes_tab.py"
 
+echo; echo "== 5. sudo dos módulos repassa as variáveis de janela"
+# chk_sudo_env_janelas ARQUIVO: o SUDO_ENV calculado pelo script (as linhas SUDO_ENV=
+# e SUDO_ENV+= executadas num bash à parte) tem as 4 variáveis, e os dois módulos
+# sobem com "sudo ${SUDO_ENV}".
+chk_sudo_env_janelas() {
+    local lista v
+    lista=$(bash -c "$(grep -E '^SUDO_ENV\+?=' "$1")"'; echo "${SUDO_ENV}"' 2>/dev/null)
+    lista=${lista#--preserve-env=}
+    [[ -n "${lista}" ]] || return 1
+    for v in CARLA_WIN_SCALE CARLA_WIN_DISPLAY CONTROLS_WIN_SCALE CONTROLS_WIN_DISPLAY; do
+        [[ ",${lista}," == *",${v},"* ]] || return 1
+    done
+    grep -E 'sudo \$\{SUDO_ENV\} .*CARLA_client_module\.py' "$1" > /dev/null \
+        && grep -E 'sudo \$\{SUDO_ENV\} .*vehicle_controls_module\.py' "$1" > /dev/null
+}
+esperar "SUDO_ENV tem CARLA_WIN_SCALE/DISPLAY e CONTROLS_WIN_SCALE/DISPLAY" chk_sudo_env_janelas 1_up_environment.sh
+mutante 1_up_environment.sh "${WORK}/1_up_sem_display.sh" ",CONTROLS_WIN_DISPLAY\"" "\""
+negativo "SUDO_ENV com as 4 variáveis (mutante: sem CONTROLS_WIN_DISPLAY)" \
+    chk_sudo_env_janelas "${WORK}/1_up_sem_display.sh"
+MSG_SUDO='fix: SUDO_ENV repassa as variáveis de janela'
+REF_S=$(versao_antes "${MSG_SUDO}" 1_up_environment.sh "${WORK}/1_up_antes_sudo.sh")
+negativo "SUDO_ENV com as variáveis de janela (contra ${REF_S})" \
+    chk_sudo_env_janelas "${WORK}/1_up_antes_sudo.sh"
+
 echo
 if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em validacao/evidencias/visualizacao/)"
 else echo "== RESULTADO: ${FALHAS} falha(s) (evidências em validacao/evidencias/visualizacao/)"; fi

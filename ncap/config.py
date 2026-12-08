@@ -187,3 +187,18 @@ RADAR_VERSAO_COUNTRY_CODE = 0    # PROPOSTA: versão internacional (Tab. 24/25)
 # 0 saltos de MeasCounter. O 0x201 usa a TOL_PERIODO da Etapa 2.
 TOL_RADAR = {"jitter_ms": 2.0, "media_rel": 0.01}
 EVIDENCIAS_ETAPA_4 = "validacao/evidencias/etapa-4"
+
+# --- Validação visual (feat/gravacao-replay; fora do ROADMAP) ------------------------
+# --gravar ARQ: um nome sem diretório vai para esta pasta (fora do git, como todas as
+# evidências: a gravação é binária e se refaz rodando o run.py de novo). O caminho passado
+# ao servidor é SEMPRE absoluto: o servidor roda com o HOME próprio do up_ncap, e um caminho
+# relativo iria parar no .carla_home/.
+GRAVACOES_DIR = "validacao/evidencias/gravacoes"
+EVIDENCIAS_VISUAL = "validacao/evidencias/visual"
+VISUAL_TEXTO_PASSOS = 10      # PROPOSTA: o texto no mundo é redesenhado a cada 10 passos (100 ms)
+VISUAL_SEGURAR_S = 3.0        # PROPOSTA: ticks extras no fim (s de simulação) para o veredito aparecer
+# PROPOSTA: câmera do espectador atrás do ego: (m atrás do centro, m acima, pitch em graus)
+VISUAL_CAMERA = (8.0, 3.0, -12.0)
+VISUAL_TEXTO_ALTURA_M = 2.5   # PROPOSTA: altura do texto acima do centro do ego
+VISUAL_VREL_MIN_M_S = 0.25    # PROPOSTA: TTC só com VrelLong < -0,25 m/s (1 LSB do Obj_VrelLong)
+REPLAY_ANTES_DO_T0_S = 1.0    # PROPOSTA: --a-partir t0 começa o replay 1 s antes do T0

@@ -1,4 +1,6 @@
 """Relatório e decisão do ncap/medir_desempenho.py, sem CARLA."""
+from types import SimpleNamespace
+
 import pytest
 
 from carregar_ncap import carregar
@@ -283,3 +285,34 @@ def test_resumo_mostra_o_custo_do_radar():
 def test_resumo_sem_radar_diz_que_esta_desligado():
     texto = medir.texto_resumo(relatorio_laco(medicao_laco([1.5, 1.6, 1.7, 1.8])))
     assert "radar desligado (--sem-radar)" in texto
+
+
+# --- feat/gravacao-replay: o medir_desempenho recusa o servidor com janela --------------------
+
+def test_recusa_servidor_com_janela_antes_de_medir(monkeypatch, capsys):
+    chamado = []
+    monkeypatch.setattr(medir.barramento, "abrir", lambda bus, **k: {})
+    monkeypatch.setattr(medir.radar_mod, "dbc_existe", lambda *a: True)
+    monkeypatch.setattr(medir.run, "executar", lambda *a, **k: chamado.append(a))
+    monkeypatch.setattr(medir.carla, "Client", lambda *a: SimpleNamespace(set_timeout=lambda t: None))
+    linha = "9 /x/CarlaUE4-Linux-Shipping CarlaUE4 -quality-level=Low -nosound"
+    monkeypatch.setattr(medir.servidor_local, "estado", lambda *a, **k: {
+        "linha": linha, "avisos": [], "processos": [linha], "uso": None})
+    assert medir.main([]) == medir.run.SERVIDOR_COM_JANELA == 11 and chamado == []
+    assert "servidor com janela" in capsys.readouterr().err
+
+
+def test_nao_mede_com_visual_nem_gravar(monkeypatch, tmp_path):
+    monkeypatch.setattr(medir, "COMBINACOES", [("parado", False)])
+    orig = medir.run.argumentos
+
+    def com(campo, valor):
+        def argumentos(argv):
+            op = orig(argv)
+            setattr(op, campo, valor)
+            return op
+        return argumentos
+    for campo, valor in (("visual", True), ("gravar", "x.log")):
+        monkeypatch.setattr(medir.run, "argumentos", com(campo, valor))
+        with pytest.raises(ValueError, match="não aceita"):
+            medir.medir(None, 0.01, 30, str(tmp_path), lambda *a: None)

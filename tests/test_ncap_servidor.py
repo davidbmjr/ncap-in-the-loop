@@ -85,3 +85,20 @@ def test_estado_chama_o_ps_com_o_pid_do_binario():
 
     servidor.estado("localhost", 2000, comando=["printf", "%s\\n", SH, BIN], comando_ps=ps)
     assert vistos == [65052]
+
+
+# --- feat/gravacao-replay: servidor com janela (UP_NCAP_JANELA=1) ---------------------------
+
+def test_com_janela_esperada_nao_avisa_mas_o_resto_continua():
+    linha = BIN.replace("-RenderOffScreen ", "")
+    assert servidor.avisos([linha], janela_esperada=True) == []
+    epic = linha.replace("Low", "Epic")
+    assert servidor.avisos([epic], janela_esperada=True) == ["servidor com -quality-level=Epic (esperado Low)"]
+
+
+def test_com_janela_pela_linha_do_binario():
+    assert servidor.com_janela({"linha": BIN}) is False
+    assert servidor.com_janela({"linha": BIN.replace("-RenderOffScreen ", "")}) is True
+    assert servidor.com_janela({"linha": None}) is None and servidor.com_janela(None) is None
+    # o texto no caminho do executável não conta, só os argumentos
+    assert servidor.com_janela({"linha": "1 /x/-RenderOffScreen/CarlaUE4-Linux-Shipping CarlaUE4"}) is True

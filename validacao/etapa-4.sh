@@ -306,6 +306,31 @@ else
             falha "não consegui redirecionar as evidências da cópia do etapa-${N}.sh"
         fi
     done
+    # ajuste 2 da aprovação: o radar (ligado por padrão no ncap.run) não muda a simulação:
+    # as 5 repetições da cópia do etapa-3.sh dão EXATAMENTE o resultado da Etapa 3
+    REP3="${EVID}/regressao-etapa-3/repeticoes"
+    radar_nao_muda_a_simulacao() {
+        "${PY}" - "${REP3}" <<'PYEOF'
+import json, os, sys
+V_ETAPA_3, PASSO_ETAPA_3 = 50.4897519399514, 1283      # validacao/etapa-3.md (5 de 5 idênticas)
+ok, n = True, 0
+for i in range(5):
+    caminho = os.path.join(sys.argv[1], "repeticoes-ccrs-50kmh-%d.json" % i)
+    if not os.path.exists(caminho):
+        print("  falta %s" % caminho); ok = False; continue
+    r = json.load(open(caminho, encoding="utf-8"))
+    imp, rd = r["ccrs"]["impacto"], r.get("radar")
+    n += 1
+    print("  repetição %d: V_impact %r km/h, passo %s | radar %s" % (
+        i, imp["v_impacto_kmh"], imp["passo"],
+        "ligado (%d ciclos, %s)" % (rd["ciclos_objetos"], rd["quadros"]) if rd else "DESLIGADO"))
+    ok = ok and rd is not None and rd["ciclos_objetos"] > 0
+    ok = ok and imp["v_impacto_kmh"] == V_ETAPA_3 and imp["passo"] == PASSO_ETAPA_3
+sys.exit(0 if ok and n == 5 else 1)
+PYEOF
+    }
+    esperar "ajuste 2: com o radar ligado, as 5 repetições dão V_impact 50,4897519399514 km/h no passo 1283 (idêntico à Etapa 3)" \
+        radar_nao_muda_a_simulacao
 fi
 
 echo

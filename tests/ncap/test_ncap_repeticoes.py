@@ -147,3 +147,55 @@ def test_argumentos_padrao():
     assert op.saida == config.EVIDENCIAS_ETAPA_3
     with pytest.raises(SystemExit):
         rep.argumentos(["--n", "1"])
+
+
+# --- Etapa 6: com a ECU, o "mesmo resultado" é evitar (ou reduzir) sempre igual ----------------
+
+def com_ecu(veredito="aprovado", v=None, passo=None, pedido=1083, passos=1290):
+    r = resultado(veredito, v=v, passo=passo)
+    r["ecu"] = {"freio": {"primeiro_pedido_passo": pedido, "atraso_passos": 0}}
+    r["passos"] = passos
+    return r
+
+
+def test_com_ecu_cinco_aprovadas_iguais_e_pronto():
+    c = rep.comparar([com_ecu() for _ in range(5)], 50.0, com_ecu=True)
+    assert c["consistente"] and c["pronto"] and c["problemas"] == []
+    assert c["primeiro_pedido_passo"] == [1083] * 5 and c["mediana_parada"] == 1290
+
+
+def test_com_ecu_reprovado_com_reducao_e_pronto():
+    c = rep.comparar([com_ecu("reprovado", v=12.3, passo=1300) for _ in range(5)], 50.0, com_ecu=True)
+    assert c["pronto"]
+
+
+def test_com_ecu_batida_em_velocidade_cheia_nao_e_pronto():
+    c = rep.comparar([com_ecu("reprovado", v=50.5, passo=1283) for _ in range(5)], 50.0, com_ecu=True)
+    assert c["consistente"] and not c["pronto"]
+    assert any("evitar ou reduzir" in p for p in c["problemas"])
+
+
+def test_com_ecu_pedido_ou_parada_diferentes_nao_e_consistente():
+    rs = [com_ecu() for _ in range(4)] + [com_ecu(pedido=1090)]
+    assert not rep.comparar(rs, 50.0, com_ecu=True)["consistente"]
+    rs = [com_ecu() for _ in range(4)] + [com_ecu(passos=1300)]
+    assert not rep.comparar(rs, 50.0, com_ecu=True)["consistente"]
+
+
+def test_com_ecu_sem_pedido_de_freio_nao_e_consistente():
+    rs = [com_ecu() for _ in range(4)] + [com_ecu(pedido=None)]
+    c = rep.comparar(rs, 50.0, com_ecu=True)
+    assert not c["consistente"] and any("sem pedido" in p for p in c["problemas"])
+
+
+def test_com_ecu_repassa_a_opcao_e_grava_com_outro_nome(tmp_path):
+    op = rep.argumentos(["--ecu", "software"])
+    assert op.ecu == "software" and op.saida == config.EVIDENCIAS_ETAPA_6
+
+    def executar(i, arq):
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump(com_ecu(), f)
+        return 0
+    rc = rep.repetir(50.0, 2, str(tmp_path), executar=executar, sobras=lambda: [], log=lambda *a: None,
+                     ecu="software")
+    assert rc == 0 and (tmp_path / "repeticoes-ccrs-50kmh-ecu-software.json").exists()

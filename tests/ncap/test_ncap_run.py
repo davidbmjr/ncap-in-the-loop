@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from carregar_ncap import carregar
+from lote_falso import LoteFalso
 from ncap import barramento
 
 run = carregar("run", "RUN_PATH")
@@ -162,7 +163,10 @@ class Mundo:
         return a
 
 
-class Cliente:
+class Cliente(LoteFalso):
+    def veiculos(self):
+        return self.mundo.atores
+
     def __init__(self, mundo):
         self.mundo = mundo
         self.mapas_carregados = []

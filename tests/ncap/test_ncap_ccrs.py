@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from carregar_ncap import carregar
+from lote_falso import LoteFalso
 
 ccrs = carregar("ccrs", "CCRS_PATH")
 run = carregar("run", "RUN_PATH")
@@ -324,7 +325,10 @@ class MundoCCRs:
         return self.frame
 
 
-class Cliente:
+class Cliente(LoteFalso):
+    def veiculos(self):
+        return self.mundo.carros
+
     def __init__(self, mundo):
         self.mundo = mundo
 
@@ -439,3 +443,27 @@ def test_main_codigo_do_veredito(tmp_path, extra, codigo):
                   fabrica_cliente=lambda h, p: Cliente(MundoCCRs()), fabrica_bus=Bus)
     assert rc == codigo
     assert json.loads(saida.read_text(encoding="utf-8"))["ccrs"]["veredito"] in ("reprovado", "inválido")
+
+
+# --- robustez do "aprovado" ao artefato do freio do CARLA abaixo de 20 km/h (Etapa 6) --------
+
+def _amostras_parada(v_kmh, gaps):
+    return [{"passo": i, "v_kmh": v, "gap_m": g} for i, (v, g) in enumerate(zip(v_kmh, gaps))]
+
+
+@pytest.mark.parametrize("gap_final,resiste", [(3.0, True), (0.5, False)])
+def test_robustez_parada_compara_com_um_carro_real(gap_final, resiste):
+    # a 18 km/h (5 m/s) o CARLA ainda percorre 0,5 m; um carro real a 8 m/s² precisaria de 25/16 m
+    amostras = _amostras_parada([50.0, 30.0, 21.0, 18.0, 9.0, 0.0],
+                                [20.0, 12.0, 8.0, gap_final + 0.5, gap_final + 0.1, gap_final])
+    p = ccrs.robustez_parada(amostras)
+    assert p["v_abaixo_kmh"] == 18.0 and p["passo_abaixo"] == 3
+    assert p["distancia_carla_m"] == pytest.approx(0.5)
+    assert p["distancia_carro_real_m"] == pytest.approx(25.0 / 16.0)
+    assert p["extra_m"] == pytest.approx(25.0 / 16.0 - 0.5)
+    assert p["resiste"] is resiste and p["gap_final_m"] == gap_final
+
+
+def test_robustez_parada_sem_passar_do_limite():
+    assert ccrs.robustez_parada(_amostras_parada([15.0, 10.0, 0.0], [5.0, 3.0, 2.0])) is None
+    assert ccrs.robustez_parada(_amostras_parada([30.0, 25.0], [5.0, 3.0])) is None

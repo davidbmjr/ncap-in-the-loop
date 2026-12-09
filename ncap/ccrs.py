@@ -187,6 +187,28 @@ def avaliar(amostras, eventos, alvo_id, v_teste_kmh, fim="impacto", fim_janela=N
     }
 
 
+def robustez_parada(amostras):
+    """O "aprovado" resiste ao artefato do CARLA (freio de 20-26 m/s² abaixo de ~20 km/h)?
+
+    Do 1º passo em ou abaixo de ARTEFATO_FRENAGEM_KMH (depois do último acima) até parar, o
+    CARLA percorreu gap(k) - gap_final; um carro real, a DECEL_CARRO_REAL, precisaria de
+    v(k)² / (2 a). A diferença é a distância extra; resiste se a parada sobrou mais que ela.
+    None se o ego nunca passou do limite ou não chegou a ficar abaixo dele."""
+    acima = [i for i, a in enumerate(amostras) if a["v_kmh"] > config.ARTEFATO_FRENAGEM_KMH]
+    if not acima or acima[-1] + 1 >= len(amostras):
+        return None
+    k = acima[-1] + 1
+    gap_final = amostras[-1]["gap_m"]
+    v = amostras[k]["v_kmh"] / 3.6
+    d_carla = amostras[k]["gap_m"] - gap_final
+    d_real = v * v / (2 * config.DECEL_CARRO_REAL)
+    extra = d_real - d_carla
+    return {"gap_final_m": gap_final, "passo_abaixo": amostras[k]["passo"], "v_abaixo_kmh": v * 3.6,
+            "distancia_carla_m": d_carla, "distancia_carro_real_m": d_real, "extra_m": extra,
+            "decel_carro_real_m_s2": config.DECEL_CARRO_REAL, "limite_kmh": config.ARTEFATO_FRENAGEM_KMH,
+            "resiste": gap_final > extra}
+
+
 # --- cenário no mundo -----------------------------------------------------------------------
 
 class CenarioCCRs:
@@ -282,6 +304,8 @@ class CenarioCCRs:
                      "posicionamento": "waypoints da faixa (wp_ego.next)"},
             "reta_exigida_m": reta_exigida_m(self.v_teste),
             "teto_passos": self.teto,
+            # o "aprovado" contra o artefato do freio abaixo de 20 km/h (só quando parou sem contato)
+            "parada": robustez_parada(self.amostras) if r["fim"] == "parou" and r["impacto"] is None else None,
             "serie": {k: [round(a[k], 4) if isinstance(a[k], float) and math.isfinite(a[k]) else a[k]
                           for a in self.amostras]
                       for k in ("passo", "v_kmh", "lateral_m", "guinada_graus_s", "gap_m", "v_alvo_kmh")},

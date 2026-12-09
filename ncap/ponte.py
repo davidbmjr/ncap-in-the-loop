@@ -111,6 +111,8 @@ class Ponte:
         self.ultimo_erro = None
         self.j = 0                    # índice da próxima transmissão
         self.pendentes = []
+        self.contador_0x110 = None     # contador do último 0x110 enviado (o eco esperado no 0x0A0)
+        self._contador_0x110_pendente = None
         self.bitola = None
         self.max_steer = None
         self.tempos = {"leitura": [], "codificacao": [], "envio": []}
@@ -185,6 +187,8 @@ class Ponte:
                     self.saturacoes[s.name] = self.saturacoes.get(s.name, 0) + 1
                 valores[s.name] = v
             quadros.append(can.Message(arbitration_id=fid, data=m.encode(valores), is_extended_id=False))
+            if fid == ID_VELOCIDADE:
+                self._contador_0x110_pendente = c
             self.contadores[fid] = (c + 1) % (config.CONTADOR_MAX + 1)
         return quadros
 
@@ -208,6 +212,9 @@ class Ponte:
             try:
                 self.bus.send(msg)
                 self.enviados[msg.arbitration_id] += 1
+                if msg.arbitration_id == ID_VELOCIDADE:
+                    # Etapa 6: o eco que a ECU tem que devolver no 0x0A0 deste passo
+                    self.contador_0x110 = self._contador_0x110_pendente
             except (can.CanError, OSError) as erro:
                 self.erros_envio += 1
                 self.ultimo_erro = "%s: %s" % (hex(msg.arbitration_id), erro)

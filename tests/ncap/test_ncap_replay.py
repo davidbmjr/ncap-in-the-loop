@@ -377,3 +377,41 @@ def test_replay_sem_dados_do_painel_nao_desenha_texto_amarelo(gravacao):
     res = replay.reproduzir(Cliente(m), opcoes(gravacao), log=lambda *a: None)
     assert res["painel"]["textos_desenhados"] == 0 and len(res["painel"]["avisos"]) == 2
     assert not any(k["color"] == (255, 255, 0) for _, k in m.desenhos_k)
+
+
+# --- a ECU no painel do replay (Etapa 6) ---------------------------------------------------------
+
+def _serie_ecu(n, freio_em, ate=None):
+    ate = n if ate is None else ate
+    f = [int(k >= freio_em) for k in range(ate)]
+    return {"eco": [k % 15 for k in range(ate)], "freio_pedido": f, "estagio": [4 * x for x in f],
+            "decel": [9.8 * x for x in f]}
+
+
+def test_painel_com_a_ecu_refaz_o_0x0a0_de_cada_passo():
+    r = _relatorio(v_kmh=[50.0] * 4)
+    r["ecu"] = {"serie": _serie_ecu(4, freio_em=2)}
+    textos, info = replay.textos_do_painel(r)
+    assert info["ecu"]
+    assert textos[1] == "ego 50,0 km/h | DistLong — m | TTC — s | AEB estágio 0, 0,0 m/s2"
+    assert textos[2] == textos[3] == "ego 50,0 km/h | DistLong — m | TTC — s | AEB estágio 4, 9,8 m/s2, FREIO"
+
+
+def test_painel_com_a_ecu_no_timeout_segura_o_ultimo_pedido():
+    r = _relatorio(v_kmh=[50.0] * 5)
+    r["ecu"] = {"serie": _serie_ecu(5, freio_em=1, ate=2)}
+    textos, _ = replay.textos_do_painel(r)
+    assert all(t.endswith("AEB estágio 4, 9,8 m/s2, FREIO") for t in textos[1:])
+
+
+def test_painel_com_a_ecu_sem_serie_avisa():
+    r = _relatorio(v_kmh=[50.0] * 2)
+    r["ecu"] = {"sem_resposta": {"passo": 0}}
+    textos, info = replay.textos_do_painel(r)
+    assert not info["ecu"] and any("ecu.serie" in a for a in info["avisos"])
+    assert textos == ["ego — km/h | DistLong — m | TTC — s | AEB —", "ego 50,0 km/h | DistLong — m | TTC — s | AEB —"]
+
+
+def test_painel_sem_a_ecu_nao_ganha_o_segmento_nem_a_chave():
+    textos, info = replay.textos_do_painel(_relatorio(v_kmh=[50.0] * 3))
+    assert "ecu" not in info and not any("AEB" in t for t in textos)

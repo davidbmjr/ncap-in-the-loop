@@ -314,6 +314,31 @@ def test_run_ccrs_publica_o_radar_e_ao_passo_ve_o_estado_gerado(db):
     assert "radar:" in run.descrever(r)
 
 
+def test_run_lista_do_radar_sai_antes_do_0x110_do_mesmo_passo(db):
+    """Etapa 6 (A2): o 0x110 fecha o passo. Em cada passo, todo quadro do radar sai antes do
+    0x110 (a ECU drena o radar ao receber o 0x110; a ordem inversa só é vista pelo timestamp)."""
+    mundo, seq = MundoRadar(), []
+
+    class BusSeq:
+        def __init__(self, nome):
+            self.nome = nome
+
+        def send(self, msg):
+            seq.append((mundo.frame, self.nome, msg.arbitration_id))
+
+    op = run.argumentos(["--cenario", "ccrs", "--velocidade", "50"])
+    run.executar(Cliente(mundo), op, log=lambda *a: None, bus=BusSeq("veiculo"), bus_radar=BusSeq("radar"))
+    passos_com_lista = 0
+    for frame in sorted({f for f, _, _ in seq}):
+        do_passo = [(n, i) for f, n, i in seq if f == frame]
+        pos_0x110 = do_passo.index(("veiculo", 0x110))
+        depois = [i for n, i in do_passo[pos_0x110:] if n == "radar"]
+        assert depois == [], "passo do frame %d: quadros do radar depois do 0x110: %s" % (
+            frame, [hex(i) for i in depois])
+        passos_com_lista += ("radar", 0x60A) in do_passo
+    assert passos_com_lista > 100
+
+
 def test_run_sem_radar_nao_publica(db):
     bus = Bus()
     op = run.argumentos(["--cenario", "ccrs", "--velocidade", "50", "--sem-radar"])

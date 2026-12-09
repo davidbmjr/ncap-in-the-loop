@@ -18,7 +18,7 @@ from ncap import config
 
 pytestmark = pytest.mark.carla
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")

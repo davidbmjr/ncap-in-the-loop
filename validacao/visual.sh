@@ -119,8 +119,8 @@ negativo_pytest() {
         falha "negativo: '${nome}' falhou pelo motivo errado (veja pytest_${tag}.txt)"
     fi
 }
-T_VISUAL="tests/test_ncap_visual.py"
-T_REPLAY="tests/test_ncap_replay.py"
+T_VISUAL="tests/ncap/test_ncap_visual.py"
+T_REPLAY="tests/ncap/test_ncap_replay.py"
 
 # =============================================================================
 echo; echo "== 0. pytest tests/ (sem CARLA)"
@@ -201,18 +201,18 @@ mutante ncap/visual.py "${WORK}/visual_ttc_sinal.py" \
 negativo_pytest "TTC = DistLong / -VrelLong (mutante: sinal trocado)" visual_ttc_sinal \
     "test_ttc test_painel_le_a_velocidade_e_o_objeto_mais_perto_do_can test_main_visual_mostra_o_que_a_ecu_ve_no_can_e_grava_o_json_ao_lado" \
     "${T_VISUAL}" VISUAL_PATH="${WORK}/visual_ttc_sinal.py"
-esperar "servidor.py: janela esperada e com_janela" pytest_com tests/test_ncap_servidor.py servidor
+esperar "servidor.py: janela esperada e com_janela" pytest_com tests/ncap/test_ncap_servidor.py servidor
 mutante ncap/servidor.py "${WORK}/servidor_ignora_esperada.py" \
     "        if not janela_esperada:" "        if True:"
 negativo_pytest "com janela esperada (--visual), sem aviso (mutante: avisa sempre)" servidor_ignora_esperada \
-    "test_com_janela_esperada_nao_avisa_mas_o_resto_continua" tests/test_ncap_servidor.py \
+    "test_com_janela_esperada_nao_avisa_mas_o_resto_continua" tests/ncap/test_ncap_servidor.py \
     SERVIDOR_PATH="${WORK}/servidor_ignora_esperada.py"
-esperar "medir_desempenho recusa janela (11), --visual e --gravar" pytest_com tests/test_ncap_medir.py medir
+esperar "medir_desempenho recusa janela (11), --visual e --gravar" pytest_com tests/ncap/test_ncap_medir.py medir
 mutante ncap/medir_desempenho.py "${WORK}/medir_aceita_janela.py" \
     "        if servidor_local.com_janela(processo):" "        if False:"
 negativo_pytest "medir_desempenho recusa o servidor com janela (mutante: mede assim mesmo)" medir_aceita_janela \
-    "test_recusa_servidor_com_janela_antes_de_medir" tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_aceita_janela.py"
-esperar "config: constantes novas marcadas como PROPOSTA" pytest_com tests/test_ncap_config.py config
+    "test_recusa_servidor_com_janela_antes_de_medir" tests/ncap/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_aceita_janela.py"
+esperar "config: constantes novas marcadas como PROPOSTA" pytest_com tests/ncap/test_ncap_config.py config
 chk_help() { "${PY}" -m ncap.run --help > "${EVID}/run_help.txt" 2>&1 && grep -q -- "--visual" "${EVID}/run_help.txt" \
              && grep -q -- "--gravar" "${EVID}/run_help.txt" && "${PY}" -m ncap.replay --help > "${EVID}/replay_help.txt" 2>&1; }
 esperar "ncap.run --help mostra --visual e --gravar; ncap.replay --help" chk_help
@@ -237,8 +237,9 @@ for N in 1 2 3 4; do
     esperar "etapa-${N}.sh: falha com instrução se o servidor estiver com janela (antes da seção do CARLA)" \
         chk_guarda "validacao/etapa-${N}.sh"
 done
-git show develop:validacao/etapa-4.sh > "${WORK}/etapa-4-develop.sh" 2>/dev/null
-negativo "guarda de janela (etapa-4.sh do develop, sem a guarda)" chk_guarda "${WORK}/etapa-4-develop.sh"
+# versão de logo antes do commit que criou a guarda (97de34b); o develop já tem a guarda desde 5b49330
+git show 97de34b^:validacao/etapa-4.sh > "${WORK}/etapa-4-sem-guarda.sh" 2>/dev/null
+negativo "guarda de janela (etapa-4.sh de antes do 97de34b, sem a guarda)" chk_guarda "${WORK}/etapa-4-sem-guarda.sh"
 
 echo; echo "== 5. up_ncap.sh com UP_NCAP_JANELA (sandbox: sudo, ip, pgrep e sleep falsos; servidor falso)"
 cat > "${STUBS}/sudo" <<'STUB'
@@ -364,12 +365,12 @@ elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1 && ip link show dev
         [[ "${fim}" =~ ([0-9]+)\ passed ]] && [[ ${BASH_REMATCH[1]} -gt 0 ]] \
             && ! grep -qE "^SKIPPED" "$1" && ! grep -qE "skipped|failed|error" <<< "${fim}"
     }
-    pytest_carla() { NCAP_VISUAL_CARLA=1 "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/test_ncap_visual_carla.py -v -s -rs \
+    pytest_carla() { NCAP_VISUAL_CARLA=1 "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/ncap/test_ncap_visual_carla.py -v -s -rs \
                      > "${EVID}/pytest_carla_visual.txt" 2>&1 && chk_pytest_visual "${EVID}/pytest_carla_visual.txt"; }
     esperar "pytest -m carla: CCRs 50 km/h igual nas 4 combinações (V_impact 50,4897519399514, passo 1283) e replay limpo; passed > 0 e nenhum pulado" pytest_carla
     grep -E "^=+ .* in [0-9.]+s" "${EVID}/pytest_carla_visual.txt" | tail -1
     # negativo: sem NCAP_VISUAL_CARLA, todos pulam (sem tocar no servidor), o rc é 0, e a verificação tem que reprovar
-    pytest_carla_sem_variavel() { env -u NCAP_VISUAL_CARLA "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/test_ncap_visual_carla.py -v -rs \
+    pytest_carla_sem_variavel() { env -u NCAP_VISUAL_CARLA "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/ncap/test_ncap_visual_carla.py -v -rs \
                      > "${EVID}/pytest_carla_visual_sem_variavel.txt" 2>&1 && chk_pytest_visual "${EVID}/pytest_carla_visual_sem_variavel.txt"; }
     negativo "testes visuais com o CARLA têm que passar, não só terminar com rc=0 (sem NCAP_VISUAL_CARLA: todos pulados)" pytest_carla_sem_variavel
     grep -oE "VISUAL: .*" "${EVID}/pytest_carla_visual.txt" | tee "${EVID}/visual_carla_resumo.txt"

@@ -109,7 +109,7 @@ negativo_pytest() {
 }
 
 # --- autoverificação do so_falha (nome exato, não prefixo) ---------------------
-log_falso() { printf 'FAILED tests/test_x.py::%s - AssertionError\n' "$2" > "${EVID}/pytest_autoteste_$1.txt"; }
+log_falso() { printf 'FAILED tests/ncap/test_x.py::%s - AssertionError\n' "$2" > "${EVID}/pytest_autoteste_$1.txt"; }
 log_falso exato test_a
 log_falso param "test_a[14.0]"
 log_falso prefixo test_ab
@@ -126,141 +126,141 @@ rc=$?; tail -1 "${EVID}/pytest.txt"
 esperar "pytest tests/ passa" test ${rc} -eq 0
 
 echo; echo "== 1. config.py, estatísticas, regra do passo, reta"
-esperar "config.py e barramento.py" pytest_com tests/test_ncap_config.py config
+esperar "config.py e barramento.py" pytest_com tests/ncap/test_ncap_config.py config
 mutante ncap/config.py "${WORK}/config_sem_proposta.py" \
     "ACELERADOR_ANDANDO = 0.5      # PROPOSTA: acelerador constante" \
     "ACELERADOR_ANDANDO = 0.5      # acelerador constante"
 negativo_pytest "escolhas marcadas como PROPOSTA (mutante: ACELERADOR_ANDANDO sem a marca)" \
     config_sem_proposta test_escolhas_nossas_estao_marcadas_como_proposta \
-    tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
+    tests/ncap/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
 
-esperar "estatísticas, regra do passo e escolha da reta" pytest_com tests/test_ncap_estatisticas.py estatisticas
+esperar "estatísticas, regra do passo e escolha da reta" pytest_com tests/ncap/test_ncap_estatisticas.py estatisticas
 mutante ncap/estatisticas.py "${WORK}/estat_menor_igual.py" "        if p99_s < limite:" "        if p99_s <= limite:"
 negativo_pytest "p99 igual ao limite já não cabe (mutante: <= no lugar de <)" \
     estat_menor_igual "test_regra_do_passo_nas_fronteiras test_regra_do_passo_acima_do_limite_nao_escolhe[14.0]" \
-    tests/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_menor_igual.py"
+    tests/ncap/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_menor_igual.py"
 mutante ncap/estatisticas.py "${WORK}/estat_sem_parada.py" "    return None" "    return regra[-1][1]"
 negativo_pytest "p99 acima de 14 ms não escolhe passo (mutante: fica com 20 ms)" \
     estat_sem_parada test_regra_do_passo_acima_do_limite_nao_escolhe \
-    tests/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_sem_parada.py"
+    tests/ncap/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_sem_parada.py"
 mutante ncap/reta.py "${WORK}/reta_sem_180.py" \
     "    return (a - b + 180.0) % 360.0 - 180.0" "    return a - b"
 negativo_pytest "reta que cruza ±180° (mutante: diferença de ângulo sem volta)" \
     reta_sem_180 "test_diferenca_de_angulo_passa_por_180 test_escolhe_o_trecho_mais_reto" \
-    tests/test_ncap_estatisticas.py RETA_PATH="${WORK}/reta_sem_180.py"
+    tests/ncap/test_ncap_estatisticas.py RETA_PATH="${WORK}/reta_sem_180.py"
 
 echo; echo "== 2. tempo real: overruns, sem rajada; estado de energia da máquina"
-esperar "RelogioTempoReal" pytest_com tests/test_ncap_tempo_real.py tempo_real
+esperar "RelogioTempoReal" pytest_com tests/ncap/test_ncap_tempo_real.py tempo_real
 mutante ncap/tempo_real.py "${WORK}/tr_sem_overrun.py" "        if agora > self._prazo:" "        if False:"
 negativo_pytest "overrun contado (mutante: nunca conta)" \
     tr_sem_overrun "test_tick_lento_conta_overrun_e_atraso test_depois_do_atraso_nao_ha_rajada test_varios_overruns_seguidos" \
-    tests/test_ncap_tempo_real.py TEMPO_REAL_PATH="${WORK}/tr_sem_overrun.py"
+    tests/ncap/test_ncap_tempo_real.py TEMPO_REAL_PATH="${WORK}/tr_sem_overrun.py"
 mutante ncap/tempo_real.py "${WORK}/tr_rajada.py" \
     "            base = agora                      # recomeça daqui: sem rajada" \
     "            base = self._prazo"
 negativo_pytest "sem rajada depois do atraso (mutante: mantém os prazos antigos)" \
     tr_rajada "test_depois_do_atraso_nao_ha_rajada test_varios_overruns_seguidos" \
-    tests/test_ncap_tempo_real.py TEMPO_REAL_PATH="${WORK}/tr_rajada.py"
-esperar "estado de energia (tomada/bateria, governor, EPP, perfil)" pytest_com tests/test_ncap_maquina.py maquina
+    tests/ncap/test_ncap_tempo_real.py TEMPO_REAL_PATH="${WORK}/tr_rajada.py"
+esperar "estado de energia (tomada/bateria, governor, EPP, perfil)" pytest_com tests/ncap/test_ncap_maquina.py maquina
 mutante ncap/maquina.py "${WORK}/maquina_com_mouse.py" \
     '            if _ler(d / "scope") == "Device":' '            if False:'
 negativo_pytest "bateria do mouse ignorada (mutante: sem o filtro scope=Device)" \
     maquina_com_mouse "test_bateria_do_mouse_e_ignorada test_notebook_na_bateria_com_mouse_ligado test_mudancas_e_descricao" \
-    tests/test_ncap_maquina.py MAQUINA_PATH="${WORK}/maquina_com_mouse.py"
+    tests/ncap/test_ncap_maquina.py MAQUINA_PATH="${WORK}/maquina_com_mouse.py"
 
 echo; echo "== 3. ncap/run.py com mundo falso: síncrono, ego, restauração no finally"
-esperar "run.executar/main (finally, Ctrl+C, SIGTERM, servidor já síncrono)" pytest_com tests/test_ncap_run.py run
+esperar "run.executar/main (finally, Ctrl+C, SIGTERM, servidor já síncrono)" pytest_com tests/ncap/test_ncap_run.py run
 mutante ncap/run.py "${WORK}/run_sem_restaurar.py" \
     "                world.apply_settings(original)
 " "                pass
 "
 negativo_pytest "finally restaura as configurações (mutante: sem apply_settings(original))" \
     run_sem_restaurar "test_sincrono_com_o_passo_e_sem_renderizacao_e_restaura_no_fim test_ctrl_c_no_meio_restaura_e_destroi test_erro_no_tick_restaura test_destroy_que_falha_nao_impede_a_restauracao test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois test_reta_insuficiente_recusa_antes_de_criar_o_ego test_destroy_que_devolve_false_e_refeito_pelo_id" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_restaurar.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_sem_restaurar.py"
 mutante ncap/run.py "${WORK}/run_limpeza_interrompivel.py" \
     "        signal.signal(s, signal.SIG_IGN)" "        pass"
 negativo_pytest "sinais ignorados durante a limpeza (mutante: um 2º Ctrl+C interromperia)" \
     run_limpeza_interrompivel test_sinais_ignorados_durante_a_limpeza_e_devolvidos_depois \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_limpeza_interrompivel.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_limpeza_interrompivel.py"
 mutante ncap/run.py "${WORK}/run_aceita_sincrono.py" \
     "    if original.synchronous_mode:" "    if False:"
 negativo_pytest "servidor já síncrono é recusado (mutante: aceita)" \
     run_aceita_sincrono "test_servidor_ja_sincrono_e_recusado_sem_mexer_em_nada test_main_servidor_sincrono_sai_com_3" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_aceita_sincrono.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_aceita_sincrono.py"
 
-esperar "estabilização depois do mapa (ticks E relógio, com teto)" pytest_com tests/test_ncap_estabilizacao.py estabilizacao
+esperar "estabilização depois do mapa (ticks E relógio, com teto)" pytest_com tests/ncap/test_ncap_estabilizacao.py estabilizacao
 mutante ncap/estabilizacao.py "${WORK}/estab_uma_condicao.py" \
     "    while (len(tempos) < passos_min or relogio() - inicio < segundos_min)" \
     "    while (len(tempos) < passos_min and relogio() - inicio < segundos_min)"
 negativo_pytest "as DUAS condições (mutante: basta uma)" \
     estab_uma_condicao "test_ticks_rapidos_o_relogio_manda test_ticks_lentos_os_passos_mandam test_teto_impede_laco_sem_fim" \
-    tests/test_ncap_estabilizacao.py ESTABILIZACAO_PATH="${WORK}/estab_uma_condicao.py"
+    tests/ncap/test_ncap_estabilizacao.py ESTABILIZACAO_PATH="${WORK}/estab_uma_condicao.py"
 mutante ncap/run.py "${WORK}/run_sem_estabilizar.py" "        if carregou:
             # depois" "        if False:
             # depois"
 negativo_pytest "run.py estabiliza depois de carregar o mapa (mutante: não estabiliza)" \
     run_sem_estabilizar test_estabiliza_depois_de_carregar_o_mapa \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_estabilizar.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_sem_estabilizar.py"
 
 mutante ncap/run.py "${WORK}/run_acima_2x.py" \
     '        "acima_do_passo": sum(1 for t in tempos[aq:] if t > op.passo),' \
     '        "acima_do_passo": sum(1 for t in tempos[aq:] if t > 2 * op.passo),'
 negativo_pytest "ticks acima do passo (mutante: compara com 2x o passo)" \
     run_acima_2x test_conta_ticks_acima_do_passo \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_acima_2x.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_acima_2x.py"
 mutante ncap/config.py "${WORK}/config_1000_passos.py" "PASSOS_MEDICAO = 5000" "PASSOS_MEDICAO = 1000"
 chk_passos() { grep -qE '^PASSOS_MEDICAO = ([5-9][0-9]{3}|[1-9][0-9]{4,})$' "$1"; }
 esperar "PASSOS_MEDICAO >= 5000 no config.py" chk_passos ncap/config.py
 negativo "PASSOS_MEDICAO >= 5000 (mutante: 1000)" chk_passos "${WORK}/config_1000_passos.py"
 
 echo; echo "== 3b. medir_desempenho: pior p99, decisão final, resumo com o estado da máquina"
-esperar "consolidar/decisao_final/texto_resumo" pytest_com tests/test_ncap_medir.py medir
+esperar "consolidar/decisao_final/texto_resumo" pytest_com tests/ncap/test_ncap_medir.py medir
 mutante ncap/medir_desempenho.py "${WORK}/medir_melhor_p99.py" \
     '    pior = max(resultados, key=lambda r: r["tick"]["p99_ms"])' \
     '    pior = min(resultados, key=lambda r: r["tick"]["p99_ms"])'
 negativo_pytest "decisão pelo PIOR p99 (mutante: pelo melhor)" \
     medir_melhor_p99 "test_decisao_usa_o_pior_p99 test_acima_de_14ms_nao_decide test_decisao_final_pela_ultima_medicao test_resumo_tem_tabela_maquina_e_decisao test_resumo_sem_passo_pede_decisao" \
-    tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_melhor_p99.py"
+    tests/ncap/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_melhor_p99.py"
 mutante ncap/medir_desempenho.py "${WORK}/medir_sem_aviso.py" \
     '    if rel["maquina"]["mudancas"]:' '    if False:'
 negativo_pytest "aviso quando a máquina muda no meio (mutante: sem aviso)" \
     medir_sem_aviso test_resumo_avisa_quando_a_maquina_muda_no_meio \
-    tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_sem_aviso.py"
+    tests/ncap/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_sem_aviso.py"
 
 echo; echo "== 3c. servidor no relatório: linha do pgrep, avisos fora de -RenderOffScreen/Low"
-esperar "servidor.py (par sh + binário sem aviso; janela; Epic; 2 servidores; nenhum)" pytest_com tests/test_ncap_servidor.py servidor
+esperar "servidor.py (par sh + binário sem aviso; janela; Epic; 2 servidores; nenhum)" pytest_com tests/ncap/test_ncap_servidor.py servidor
 mutante ncap/servidor.py "${WORK}/servidor_sem_qualidade.py" \
     '    if (qualidade or "").lower() != "low":' '    if False:'
 negativo_pytest "aviso de qualidade diferente de Low (mutante: sem a conferência)" \
     servidor_sem_qualidade test_qualidade_epic_ou_padrao \
-    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_qualidade.py"
+    tests/ncap/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_qualidade.py"
 mutante ncap/servidor.py "${WORK}/servidor_sem_offscreen.py" \
     '    if "-RenderOffScreen" not in args:' '    if False:'
 negativo_pytest "aviso de servidor com janela (mutante: sem a conferência)" \
     servidor_sem_offscreen test_com_janela \
-    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_offscreen.py"
+    tests/ncap/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_offscreen.py"
 mutante ncap/servidor.py "${WORK}/servidor_conta_tudo.py" \
     '    return [l for l in linhas if _tipo(l) == "binario"]' '    return [l for l in linhas if _tipo(l)]'
 negativo_pytest "2 linhas por servidor (mutante: conta o .sh como outro servidor)" \
     servidor_conta_tudo "test_par_real_sh_e_binario_nao_gera_aviso test_up_ncap_com_porta_explicita test_dois_servidores_contam_so_os_binarios test_outros_processos_com_o_nome_na_linha_nao_contam test_nenhum_servidor test_estado test_estado_chama_o_ps_com_o_pid_do_binario" \
-    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_conta_tudo.py"
+    tests/ncap/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_conta_tudo.py"
 mutante ncap/servidor.py "${WORK}/servidor_por_texto.py" \
     '    return [l for l in linhas if _tipo(l) == "binario"]' '    return [l for l in linhas if BINARIO in l]'
 negativo_pytest "só o executável conta (mutante: o texto na linha basta)" \
     servidor_por_texto test_outros_processos_com_o_nome_na_linha_nao_contam \
-    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_por_texto.py"
+    tests/ncap/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_por_texto.py"
 mutante ncap/medir_desempenho.py "${WORK}/medir_sem_servidor.py" \
     '        linhas.append("AVISO (servidor): %s" % aviso)' '        pass'
 negativo_pytest "resumo com os avisos do servidor (mutante: sem os avisos)" \
     medir_sem_servidor test_resumo_mostra_o_servidor_e_os_avisos \
-    tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_sem_servidor.py"
+    tests/ncap/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_sem_servidor.py"
 
 echo; echo "== 4. --bus vcan|valuecan"
 mutante ncap/barramento.py "${WORK}/barramento_valuecan_aberto.py" \
     '    if bus == "valuecan":' '    if False:'
 negativo_pytest "valuecan não implementado (mutante: tenta abrir a ValueCAN)" \
     barramento_valuecan test_valuecan_ainda_nao_implementado \
-    tests/test_ncap_config.py BARRAMENTO_PATH="${WORK}/barramento_valuecan_aberto.py"
+    tests/ncap/test_ncap_config.py BARRAMENTO_PATH="${WORK}/barramento_valuecan_aberto.py"
 chk_valuecan_cli() { # o run.py de verdade: --bus valuecan sai com 2 e a mensagem, sem tocar no servidor
     timeout 60 "${PY}" -m ncap.run --bus valuecan > "${EVID}/run_valuecan.txt" 2>&1
     local rc=$?; echo "rc=${rc}" >> "${EVID}/run_valuecan.txt"

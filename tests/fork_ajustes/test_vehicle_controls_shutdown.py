@@ -15,7 +15,7 @@ import pathlib
 
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 VCM_PATH = pathlib.Path(os.environ.get("VCM_PATH", REPO / "vehicle_controls_module.py"))
 
 

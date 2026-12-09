@@ -9,7 +9,7 @@ import pathlib
 
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 LAYOUT_PATH = pathlib.Path(os.environ.get("LAYOUT_PATH", REPO / "gui" / "layout.py"))
 
 _spec = importlib.util.spec_from_file_location("layout_under_test", str(LAYOUT_PATH))

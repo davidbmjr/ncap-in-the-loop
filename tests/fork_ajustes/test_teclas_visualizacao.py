@@ -3,7 +3,7 @@
 - F1/F2/F3 percorrem 100% -> 75% -> 50% -> oculto -> 100% (informações, tráfego
   CAN, miniatura da câmera) e o estado aparece como notificação no HUD.
 - F4 chama camera_manager.proximo_fov() (o ciclo do FOV é testado em
-  tests/test_camera_fov.py).
+  tests/fork_ajustes/test_camera_fov.py).
 - A notificação não pode ser apagada no quadro seguinte: o código original
   enviava "Automatic Transmission"/"Position lights" a cada quadro.
 
@@ -20,7 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 KCTRL_PATH = pathlib.Path(os.environ.get("KCTRL_PATH", REPO / "gui" / "keyboard_control.py"))
 
 

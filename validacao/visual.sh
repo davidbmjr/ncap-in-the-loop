@@ -237,8 +237,9 @@ for N in 1 2 3 4; do
     esperar "etapa-${N}.sh: falha com instrução se o servidor estiver com janela (antes da seção do CARLA)" \
         chk_guarda "validacao/etapa-${N}.sh"
 done
-git show develop:validacao/etapa-4.sh > "${WORK}/etapa-4-develop.sh" 2>/dev/null
-negativo "guarda de janela (etapa-4.sh do develop, sem a guarda)" chk_guarda "${WORK}/etapa-4-develop.sh"
+# versão de logo antes do commit que criou a guarda (97de34b); o develop já tem a guarda desde 5b49330
+git show 97de34b^:validacao/etapa-4.sh > "${WORK}/etapa-4-sem-guarda.sh" 2>/dev/null
+negativo "guarda de janela (etapa-4.sh de antes do 97de34b, sem a guarda)" chk_guarda "${WORK}/etapa-4-sem-guarda.sh"
 
 echo; echo "== 5. up_ncap.sh com UP_NCAP_JANELA (sandbox: sudo, ip, pgrep e sleep falsos; servidor falso)"
 cat > "${STUBS}/sudo" <<'STUB'

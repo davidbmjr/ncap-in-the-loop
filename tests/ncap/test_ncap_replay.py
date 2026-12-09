@@ -240,3 +240,77 @@ def test_stop_replayer_false_remove_os_atores_quando_a_limpeza_pelo_id_falha(gra
     c = Cliente(m, destruir_no_stop=True, destroy_falha=True)
     assert replay.main([gravacao], fabrica_cliente=lambda *a: c) == replay.OK
     assert m.atores == [] and not any(x[0] == "batch" for x in c.chamadas)
+
+
+# --- painel do replay (feat/replay-painel): o texto do --visual refeito a partir do JSON ---------
+
+def _sem_radar_dbc():
+    if not replay.radar_mod.dbc_existe():
+        import warnings
+        msg = "ncap/dbc/radar.dbc ausente (fora do git, copie à mão): teste pulado"
+        warnings.warn(msg)
+        pytest.skip(msg)
+
+
+def _obj(x, vx, ident=0, y=0.0):
+    return {"ator": 126, "tipo": "vehicle", "x": x, "y": y, "vx": vx, "vy": 0.0, "dyn": 1, "id": ident}
+
+
+def _relatorio(v_kmh=None, historico=None, passos=None):
+    r = {"gravacao": dict(GRAVACAO), "passos": passos}
+    if v_kmh is not None:
+        r["ccrs"] = {"serie": {"v_kmh": list(v_kmh)}}
+    if historico is not None:
+        r["radar"] = {"historico": historico}
+    return r
+
+
+def test_painel_velocidade_com_atraso_de_1_passo():
+    """A transmissão i leva o estado lido depois do tick i-1 (o que o vis.passo(i) vê)."""
+    textos, info = replay.textos_do_painel(_relatorio(v_kmh=[10.0, 20.0, 30.0], historico=None))
+    assert info["velocidade"] and not info["radar"] and len(textos) == 3
+    assert textos[0].startswith("ego — km/h")        # o estado de antes do laço não está no JSON
+    assert textos[1].startswith("ego 10,0 km/h") and textos[2].startswith("ego 20,0 km/h")
+
+
+def test_painel_radar_segura_a_ultima_lista_entre_os_ciclos():
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(100.0, -10.0)]},
+            {"meas": 1, "j": 7, "objetos": [_obj(90.0, -10.0)]}]
+    textos, info = replay.textos_do_painel(_relatorio(v_kmh=[36.0] * 9, historico=hist))
+    assert info["radar"]
+    assert all("DistLong 100,0 m | TTC 10,00 s" in t for t in textos[:7])
+    assert all("DistLong 90,0 m | TTC 9,00 s" in t for t in textos[7:])
+
+
+def test_painel_quantiza_como_o_can():
+    """x = 55,93 m sai no CAN como 56,0 m (0,2 m por LSB) e vx = -13,9 m/s como -14,0 (0,25):
+    o texto e o TTC usam os valores quantizados, não a verdade do histórico."""
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(55.93, -13.9)]}]
+    textos, _ = replay.textos_do_painel(_relatorio(v_kmh=[50.004, 50.006], historico=hist))
+    assert textos[1] == "ego 50,0 km/h | DistLong 56,0 m | TTC 4,00 s"
+
+
+def test_painel_mais_perto_e_lista_vazia():
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(80.0, -10.0, 0), _obj(40.0, -10.0, 1, y=2.0)]},
+            {"meas": 1, "j": 1, "objetos": []}]
+    textos, _ = replay.textos_do_painel(_relatorio(v_kmh=[0.0, 0.0, 0.0], historico=hist))
+    assert "DistLong 40,0 m" in textos[0]
+    assert textos[1].endswith("DistLong — m | TTC — s") and textos[2].endswith("DistLong — m | TTC — s")
+
+
+def test_painel_sem_dados_ou_sem_radar_dbc(monkeypatch):
+    textos, info = replay.textos_do_painel(_relatorio())
+    assert textos == [] and not info["velocidade"] and not info["radar"] and len(info["avisos"]) == 2
+    # só o radar (sem a série): a velocidade fica "—" e o número de passos vem do JSON
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(20.0, -5.0)]}]
+    textos, info = replay.textos_do_painel(_relatorio(historico=hist, passos=2))
+    assert textos == ["ego — km/h | DistLong 20,0 m | TTC 4,00 s"] * 2 and info["avisos"]
+    # sem o radar.dbc: só a velocidade, com aviso (não quebra o replay)
+    monkeypatch.setattr(replay.radar_mod, "dbc_existe", lambda caminho=None: False)
+    textos, info = replay.textos_do_painel(_relatorio(v_kmh=[5.0, 5.0], historico=hist))
+    assert not info["radar"] and textos[1] == "ego 5,0 km/h | DistLong — m | TTC — s"
+    assert any("radar.dbc" in a for a in info["avisos"])

@@ -35,6 +35,9 @@ import time
 import carla
 
 from ncap import config
+from ncap import ponte as ponte_mod
+from ncap import radar as radar_mod
+from ncap import visual as visual_mod
 
 OK, ERRO, SERVIDOR_SINCRONO, MAPA_DA_GRAVACAO, INTERROMPIDO = 0, 1, 3, 12, 130
 
@@ -103,6 +106,61 @@ def inicio_do_replay(g, a_partir):
     if a_partir == "t0" and g.get("t0_passo") is not None:
         return max(0.0, tempo_do_passo(g, g["t0_passo"]) - config.REPLAY_ANTES_DO_T0_S)
     return 0.0
+
+
+def textos_do_painel(r, db_veiculo=None, db_radar=None):
+    """O texto amarelo do --visual em cada passo (feat/replay-painel), refeito a partir do JSON.
+
+    Os desenhos do --visual não ficam na gravação. Aqui, os quadros que o CAN levou são
+    refeitos pelo MESMO código do laço (Ponte.codificar e Radar.quadros_objetos: quantização e
+    saturação do DBC) e decodificados pelo MESMO visual.Painel, na ordem das transmissões:
+      - transmissão j = i (enviada antes do tick i) leva o estado lido depois do tick i-1:
+        velocidade = ccrs.serie.v_kmh[i-1] (o atraso de 1 passo que a ECU vê); no passo 0, o
+        estado de antes do laço não está no JSON e a velocidade fica "—";
+      - lista do radar: o item do radar.historico com esse j; entre dois ciclos, o Painel
+        continua com a última lista, como no CAN.
+    Limite: a série e o histórico estão arredondados em 4 casas antes da quantização (um valor
+    na fronteira de um LSB pode sair 1 LSB diferente; o teste com o CARLA mede).
+
+    Devolve (textos, info): textos[i] é o que o vis.passo(i) desenharia (lista vazia se não houver
+    nada para mostrar); info = {"velocidade", "radar", "avisos"}.
+    """
+    g = r.get("gravacao") or {}
+    passo_s = g.get("passo_s") or r.get("passo_s") or config.PASSO_S
+    serie = ((r.get("ccrs") or {}).get("serie") or {}).get("v_kmh")
+    historico = (r.get("radar") or {}).get("historico")
+    info = {"velocidade": bool(serie), "radar": False, "avisos": []}
+    if not serie:
+        info["avisos"].append("sem ccrs.serie no JSON: a velocidade aparece como —")
+    if historico is None:
+        info["avisos"].append("sem radar.historico no JSON (--sem-radar?): DistLong e TTC aparecem como —")
+    elif db_radar is None and not radar_mod.dbc_existe():
+        info["avisos"].append("%s: DistLong e TTC aparecem como —" % radar_mod.mensagem_dbc_ausente())
+    else:
+        db_radar = db_radar or radar_mod.carregar_dbc()
+        info["radar"] = True
+    if not (info["velocidade"] or info["radar"]):
+        return [], info
+    db_veiculo = db_veiculo or ponte_mod.carregar_dbc()
+    ponte = ponte_mod.Ponte(None, passo_s, db=db_veiculo)
+    radar = radar_mod.Radar(None, passo_s, db=db_radar) if info["radar"] else None
+    painel = visual_mod.Painel(None, None, db_veiculo=db_veiculo, db_radar=db_radar)
+    listas = {h["j"]: h for h in historico} if info["radar"] else {}
+    n = len(serie) if serie else int(r.get("passos") or 0)
+    textos = []
+    for i in range(n):
+        if serie and i >= 1:
+            quadros = ponte.codificar({"VehicleSpeed": serie[i - 1]}, {visual_mod.ID_VELOCIDADE})
+            for msg in quadros:
+                painel.processar(msg)
+        h = listas.get(i)
+        if h is not None:
+            radar.meas = h["meas"]
+            quadros = radar.quadros_objetos([dict(o) for o in h["objetos"]])
+            for msg in quadros:
+                painel.processar(msg)
+        textos.append(painel.texto())
+    return textos, info
 
 
 def sobras(world):

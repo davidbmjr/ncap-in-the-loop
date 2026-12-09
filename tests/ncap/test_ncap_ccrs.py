@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from carregar_ncap import carregar
+from lote_falso import LoteFalso
 
 ccrs = carregar("ccrs", "CCRS_PATH")
 run = carregar("run", "RUN_PATH")
@@ -324,7 +325,10 @@ class MundoCCRs:
         return self.frame
 
 
-class Cliente:
+class Cliente(LoteFalso):
+    def veiculos(self):
+        return self.mundo.carros
+
     def __init__(self, mundo):
         self.mundo = mundo
 

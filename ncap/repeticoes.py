@@ -13,15 +13,20 @@ Critério (PROPOSTA, config.REPETICAO_*):
   pronto:      consistente, N execuções, todas "reprovado" e com o impacto em
                velocidade cheia (V_impact em [v, v + 1], §8.4.2).
   com a ECU (Etapa 6, --ecu): consistente também no passo do 1º pedido de freio e, sem
-               impacto, no passo da parada; pronto = todas "aprovado" (parou sem contato) ou
-               todas "reprovado" com redução (V_impact abaixo de v). Com o passo travado, o
-               resultado tem que se repetir (cada execução sobe uma ECU nova).
+               impacto, no passo da parada, e o resultado BIT A BIT idêntico: a mesma
+               assinatura (hash da série de velocidade do CCRs e da distância final ao alvo).
+               Com o passo travado e o controle por apply_batch_sync, nada pode variar (no
+               experimento de 2026-12-09, com o apply_control assíncrono, 7 séries distintas
+               em 10 passavam no critério antigo). pronto = todas "aprovado" (parou sem
+               contato) ou todas "reprovado" com redução (V_impact abaixo de v); cada execução
+               sobe uma ECU nova.
 
 Grava validacao/evidencias/etapa-3/repeticoes-ccrs-<v>kmh.json e sai com 0 se pronto,
 1 se não.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import statistics
@@ -46,6 +51,36 @@ def _perto_da_mediana(valores, tol, nome, problemas):
         if abs(x - med) > tol:
             problemas.append("%s %s a mais de %s da mediana %g (execução %d)" % (nome, x, tol, med, i))
     return med
+
+
+def assinatura(r):
+    """Etapa 6: hash da série de velocidade do CCRs e da distância final ao alvo (None sem a série)."""
+    s = (r.get("ccrs") or {}).get("serie")
+    if not s or not s.get("v_kmh") or not s.get("gap_m"):
+        return None
+    return hashlib.sha256(json.dumps([s["v_kmh"], s["gap_m"][-1]]).encode("utf-8")).hexdigest()[:16]
+
+
+def _primeira_diferenca(a, b):
+    k = next((j for j, (x, y) in enumerate(zip(a, b)) if x != y), None)
+    return k if k is not None else min(len(a), len(b))
+
+
+def _bit_a_bit(validos, problemas, extra):
+    assin = [assinatura(r) for r in validos]
+    extra["assinaturas"] = assin
+    extra["gap_final_m"] = [((r["ccrs"].get("serie") or {}).get("gap_m") or [None])[-1] for r in validos]
+    if any(a is None for a in assin):
+        problemas.append("execução sem a série do CCRs: não dá para conferir o resultado bit a bit")
+        return
+    ref = max(set(assin), key=assin.count)
+    v_ref = validos[assin.index(ref)]["ccrs"]["serie"]["v_kmh"]
+    diferentes = ["execução %d (velocidade diverge a partir do passo %d; distância final %.4f m)" % (
+        i, _primeira_diferenca(r["ccrs"]["serie"]["v_kmh"], v_ref), extra["gap_final_m"][i])
+        for i, (r, a) in enumerate(zip(validos, assin)) if a != ref]
+    if diferentes:
+        problemas.append("resultado não idêntico bit a bit à série mais comum (distância final %.4f m): %s" % (
+            extra["gap_final_m"][assin.index(ref)], "; ".join(diferentes)))
 
 
 def comparar(resultados, v_teste_kmh, n_exigido=None, tol_kmh=None, tol_passos=None, com_ecu=False):
@@ -87,6 +122,7 @@ def comparar(resultados, v_teste_kmh, n_exigido=None, tol_kmh=None, tol_passos=N
         paradas = [r["passos"] for r in validos if not _impacto(r)]
         extra["passos_parada"] = paradas
         extra["mediana_parada"] = _perto_da_mediana(paradas, tol_passos, "parada no passo", problemas)
+        _bit_a_bit(validos, problemas, extra)
     consistente = not problemas
 
     pronto = consistente and len(validos) >= n_exigido

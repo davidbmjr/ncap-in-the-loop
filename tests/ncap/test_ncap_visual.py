@@ -15,6 +15,7 @@ import can
 import pytest
 
 from carregar_ncap import carregar
+from lote_falso import LoteFalso
 from test_ncap_ccrs import MundoCCRs, transform_falso  # noqa: F401
 from test_ncap_radar import MundoRadar
 
@@ -116,7 +117,10 @@ class MundoVisual(MundoRadar):
         return super().tick()
 
 
-class ClienteVisual:
+class ClienteVisual(LoteFalso):
+    def veiculos(self):
+        return self.mundo.carros
+
     def __init__(self, mundo):
         self.mundo = mundo
 
@@ -138,9 +142,6 @@ class ClienteVisual:
 
     def stop_recorder(self):
         self.mundo.eventos.append(("stop_recorder", any(c.destruido for c in self.mundo.carros)))
-
-    def apply_batch_sync(self, cmds):
-        return []
 
 
 def rodar(mundo, *extra, **kw):

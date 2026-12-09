@@ -66,7 +66,7 @@ import time
 
 import carla
 
-from ncap import barramento, ccrs, config, elo_ecu, estatisticas, estabilizacao, maquina, piloto, reta
+from ncap import barramento, ccrs, config, controle as controle_mod, elo_ecu, estatisticas, estabilizacao, maquina, piloto, reta
 from ncap import frenagem as frenagem_mod
 from ncap import malha as malha_mod
 from ncap import ponte as ponte_mod
@@ -83,6 +83,7 @@ RADAR_DBC_AUSENTE = 10
 SERVIDOR_COM_JANELA, MAPA_DA_GRAVACAO = 11, 12   # medir_desempenho e ncap.replay
 CCRS_REPROVADO, CCRS_INVALIDO = 7, 8          # CCRs: 0 aprovado, 7 reprovado, 8 inválido
 ECU_SEM_RESPOSTA, ECU_NAO_PRONTA, OUTRA_ECU = 13, 14, 15   # Etapa 6
+FALHA_CONTROLE = 16   # Etapa 6: o servidor não confirmou o controle do ego (apply_batch_sync)
 CODIGO_VEREDITO = {"aprovado": OK, "reprovado": CCRS_REPROVADO, "inválido": CCRS_INVALIDO}
 
 
@@ -267,6 +268,9 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
 
         ego, indice, wp_ego = criar_ego(world, op, log)
         atores.append(ego)
+        # Etapa 6: todo controle do ego vai por client.apply_batch_sync (o servidor confirma
+        # antes do tick; o apply_control assíncrono às vezes entrava um tick depois)
+        ego_ctl = controle_mod.ControleSincrono(client, ego)
         # colisão em qualquer execução reprova (o "andando" antigo terminava no guard-rail);
         # no CCRs, quem decide é o cenário (o contato com o alvo é o impacto)
         colisoes = []
@@ -303,25 +307,25 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             bus_ecu = bus_ecu or getattr(op, "bus_ecu", None)
             if ponte is None or bus_ecu is None:
                 raise RuntimeError("--ecu %s precisa da ponte (o 0x110) e do barramento da ECU" % op.ecu)
-            malha = malha_mod.Malha(ego, elo_ecu.EsperaEcu(bus_ecu, config.ECU_TIMEOUT_S, relogio=relogio),
+            malha = malha_mod.Malha(ego_ctl, elo_ecu.EsperaEcu(bus_ecu, config.ECU_TIMEOUT_S, relogio=relogio),
                                     config.FREIO_DECEL_TABELA, carla.VehicleControl)
         limite = limite_kmh(op)
         pi, controle = None, None
         if op.cenario == "andando":
             if limite is None:     # --velocidade-max 0: acelerador constante (teste de velocidade)
-                ego.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
+                ego_ctl.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
                 if malha:
                     malha.piloto = malha.aplicado = (op.acelerador, 0.0)
             else:                  # o piloto PI segura o limite (acelerador até --acelerador)
                 pi = piloto.PilotoPI(limite, op.passo, acel_max=op.acelerador)
-                controle = _pilotar(ego, pi, controle, malha)
+                controle = _pilotar(ego_ctl, pi, controle, malha)
         elif cenario:              # CCRs: o PI mira o meio da faixa [v, v + 1] do protocolo
             pi = piloto.PilotoPI(op.velocidade + config.CCRS_SETPOINT_ACIMA_KMH, op.passo)
-            controle = _pilotar(ego, pi, controle, malha)
+            controle = _pilotar(ego_ctl, pi, controle, malha)
         frenagem = None
         if op.cenario == "frenagem":   # Etapa 6: o "piloto" acelera, segura e freia com --freio fixo
             frenagem = pi = frenagem_mod.CenarioFrenagem(op.velocidade, op.freio, op.passo)
-            controle = _pilotar(ego, pi, controle, malha)
+            controle = _pilotar(ego_ctl, pi, controle, malha)
         inicio = ego.get_location()
         if radar:
             radar.atualizar()          # quadros da 1ª transmissão: 0x201, 0x700 e a 1ª lista de objetos
@@ -386,7 +390,7 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             parcelas["ponte"].append((t_ponte - t_radar) + (t2 - t1))
             parcelas["espera_ecu"].append(t0 - t_ponte)
             if pi is not None:         # piloto PI (ncap/piloto.py)
-                controle = _pilotar(ego, pi, controle, malha)
+                controle = _pilotar(ego_ctl, pi, controle, malha)
             terminou = False
             if cenario:
                 cenario.registrar(i, frame)
@@ -413,6 +417,7 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         r["ego"]["reta_exigida_m"] = reta_exigida_m(op)
         r["colisoes"] = resumo_colisoes(list(colisoes), frame0)
         r["parcelas"] = estatisticas.parcelas(parcelas, tempos, lacos, op.aquecimento, op.passo)
+        r["controle"] = ego_ctl.resumo()
         if malha:
             malha.espera.drenar(len(tempos), segundos=config.ECU_DRENO_FINAL_S)   # 0x0A0 atrasados
             r["ecu"] = dict(malha.resumo(op.aquecimento), modo=op.ecu, sem_resposta=None if sem_resposta is None else {
@@ -813,6 +818,9 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None, fabrica_ecu=None):
     except processo_ecu.EcuNaoPronta as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return ECU_NAO_PRONTA
+    except controle_mod.FalhaControle as erro:
+        print("ERRO: %s (o teste não vale: o controle do ego se perdeu)" % erro, file=sys.stderr)
+        return FALHA_CONTROLE
     except KeyboardInterrupt:
         print("interrompido; servidor restaurado.", file=sys.stderr)
         return INTERROMPIDO

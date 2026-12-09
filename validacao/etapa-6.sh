@@ -300,6 +300,30 @@ negativo_pytest "down_ncap encerra a ECU (mutante: não procura a ECU)" down_sem
     "test_bloco_do_down_ncap_encerra_a_ecu_com_sigint test_down_ncap_interrompe_a_ecu_depois_do_run_e_antes_do_servidor test_sem_ecu_o_bloco_nao_faz_nada" \
     "${T_DOWN}" DOWN_NCAP_PATH="${WORK}/down_sem_ecu.sh"
 
+echo; echo "== 7b. controle do ego por apply_batch_sync e repetições bit a bit (achado da 1ª rodada completa)"
+T_CTL="tests/ncap/test_ncap_controle.py"
+T_REP="tests/ncap/test_ncap_repeticoes.py"
+esperar "controle em lote síncrono nos três caminhos (malha, PI, acelerador constante), erro = código 16" \
+    pytest_com "${T_CTL}" controle
+mutante ncap/controle.py "${WORK}/controle_assincrono.py" \
+    '        respostas = self._client.apply_batch_sync([carla.command.ApplyVehicleControl(self._ego.id, controle)], False)
+' '        self._ego.apply_control(controle)
+        respostas = [type("R", (), {"error": ""})()]
+'
+negativo_pytest "controle por apply_batch_sync (mutante: volta ao apply_control assíncrono)" controle_assincrono \
+    "test_aplica_por_lote_sincrono_sem_tick_e_repassa_o_resto_ao_ego test_resposta_com_erro_ou_sem_resposta_e_falha test_acelerador_constante_do_andando_vai_por_lote test_piloto_pi_sem_a_ecu_vai_por_lote test_malha_com_a_ecu_vai_por_lote_antes_do_tick_do_passo test_servidor_que_nao_aplica_o_controle_sai_com_16" \
+    "${T_CTL}" CONTROLE_PATH="${WORK}/controle_assincrono.py"
+mutante ncap/controle.py "${WORK}/controle_sem_erro.py" \
+    '        if len(respostas or []) != 1 or erros:' '        if False:'
+negativo_pytest "resposta do apply_batch_sync conferida (mutante: erro ignorado)" controle_sem_erro \
+    "test_resposta_com_erro_ou_sem_resposta_e_falha test_servidor_que_nao_aplica_o_controle_sai_com_16" \
+    "${T_CTL}" CONTROLE_PATH="${WORK}/controle_sem_erro.py"
+esperar "repetições com a ECU: bit a bit (séries reais divergentes do experimento não são consistentes)" \
+    pytest_com "${T_REP}" repeticoes
+mutante ncap/repeticoes.py "${WORK}/rep_sem_bit_a_bit.py" '    if diferentes:' '    if False:'
+negativo_pytest "repetições com a ECU bit a bit (mutante: só veredito, 1º freio e parada)" rep_sem_bit_a_bit \
+    "test_com_ecu_serie_divergente_da_serie_a_nao_e_consistente" "${T_REP}" REPETICOES_PATH="${WORK}/rep_sem_bit_a_bit.py"
+
 echo; echo "== 8. vcan (sem o CARLA): ECU órfã e a malha ponta a ponta com a ECU real"
 silencio_vcan() {   # ninguém no vcan0/vcan2 (uma ECU esquecida estragaria as medições seguintes)
     [[ -z "$(timeout 0.5 candump -n 1 any 2>/dev/null)" ]]
@@ -465,7 +489,7 @@ PYEOF
     REP="${EVID}/repeticoes"; rm -rf "${REP}"; mkdir -p "${REP}"
     timeout 1800 "${PY}" -m ncap.repeticoes --velocidade 50 --n 5 --ecu software --saida "${REP}" > "${REP}/terminal.txt" 2>&1
     RC_R=$?; tail -8 "${REP}/terminal.txt" | sed 's/^/  /'
-    esperar "repeticoes --n 5 --ecu software: mesmo resultado nas 5, evita ou reduz (rc=${RC_R})" test "${RC_R}" -eq 0
+    esperar "repeticoes --n 5 --ecu software: resultado bit a bit idêntico nas 5 (série de velocidade e distância final), evita ou reduz (rc=${RC_R})" test "${RC_R}" -eq 0
 
     # latência da ECU com carga (ociosa, CPU e com o CARLA): informação para o orçamento; só vale na tomada
     LAT="${EVID}/latencia_carga"; rm -rf "${LAT}"; mkdir -p "${LAT}"

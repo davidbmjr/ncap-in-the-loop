@@ -1,4 +1,4 @@
-"""Cálculos de visualização sem CARLA nem pygame (testáveis em tests/test_layout.py).
+"""Cálculos de visualização sem CARLA nem pygame (testáveis em tests/fork_ajustes/test_layout.py).
 
 - tamanho_janela: janela = monitor escolhido × escala, mantendo a proporção dele.
   Antes, as janelas usavam metade da área de trabalho TOTAL (tk winfo_screen*):

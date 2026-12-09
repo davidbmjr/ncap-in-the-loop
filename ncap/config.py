@@ -244,12 +244,23 @@ ECU_SILENCIO_S = 0.100
 ECU_DRENO_FINAL_S = 0.050
 ECU_SAIDA_DIR = "logs/ecu"    # log, resumo e stderr da ECU filha (--ecu software); logs/ fica fora do git
 # Conversão do pedido de desaceleração (0x0A0) em pedal de freio: pontos (pedal, m/s²) da
-# frenagem do ego no CARLA (python -m ncap.medir_frenagem). A desaceleração do pedal 1 é a
-# DECEL_MAX_CARLA. PROPOSTA PROVISÓRIA, linear com 8 m/s² (o suposto da Etapa 5): ainda NÃO
-# medida; troca pela medição do validacao/evidencias/etapa-6/frenagem/.
+# frenagem do ego no CARLA a 50 km/h (python -m ncap.medir_frenagem), com a MFDD do UNECE
+# R13-H (de 80 % a 10 % de v0, pela distância). A do pedal 1 é a DECEL_MAX_CARLA.
+# PROPOSTA PROVISÓRIA, linear com 8 m/s² (o suposto da Etapa 5): ainda NÃO medida; troca pela
+# medição do validacao/evidencias/etapa-6/frenagem/.
 FREIO_DECEL_TABELA = ((0.0, 0.0), (1.0, 8.0))
 DECEL_MAX_CARLA = FREIO_DECEL_TABELA[-1][1]   # PROPOSTA: a do pedal 1 (medida, ver acima)
 DECEL_MAX_MINIMA = 6.0        # PROPOSTA: abaixo disto, os TTCs da Etapa 5 têm que ser revistos (para e mostra)
+# Cenário de frenagem (python -m ncap.run --cenario frenagem; matriz: python -m ncap.medir_frenagem)
+FRENAGEM_SEGURAR_S = 1.0      # PROPOSTA: s na velocidade antes de frear
+FRENAGEM_PARADO_KMH = 0.5     # PROPOSTA: parado (fim da frenagem), como o AEB_V_PARADO_KMH
+FRENAGEM_TETO_S = 60.0        # PROPOSTA: teto de tempo simulado do cenário
+# PROPOSTA: só para a reta exigida (antes de medir): decel >= max(1,0; 4,0 x pedal) m/s²
+FRENAGEM_DECEL_ESTIMADA_MIN = 1.0
+FRENAGEM_DECEL_ESTIMADA_POR_PEDAL = 4.0   # PROPOSTA: ver acima
+# PROPOSTA: (km/h, pedal) da matriz; a 50 km/h a curva do pedal, e o pedal 1 a 20 e a 80 km/h
+FRENAGEM_MATRIZ = ((50.0, 0.25), (50.0, 0.5), (50.0, 0.75), (50.0, 1.0), (20.0, 1.0), (80.0, 1.0))
+FRENAGEM_TOL_REL = 0.10       # PROPOSTA: teste -m carla: decel do pedal 1 a 50 km/h = DECEL_MAX_CARLA ± 10 %
 EVIDENCIAS_ETAPA_6 = "validacao/evidencias/etapa-6"
 
 # --- Validação visual (feat/gravacao-replay; fora do ROADMAP) ------------------------

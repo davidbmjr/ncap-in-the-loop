@@ -67,6 +67,7 @@ import time
 import carla
 
 from ncap import barramento, ccrs, config, elo_ecu, estatisticas, estabilizacao, maquina, piloto, reta
+from ncap import frenagem as frenagem_mod
 from ncap import malha as malha_mod
 from ncap import ponte as ponte_mod
 from ncap.ponte import Ponte
@@ -107,6 +108,8 @@ def reta_exigida_m(op):
     no CCRs, até o alvo (aceleração + TTC 4 s + folga) + margem (ncap/ccrs.py)."""
     if op.cenario == "ccrs":
         return ccrs.reta_exigida_m(op.velocidade)
+    if op.cenario == "frenagem":
+        return frenagem_mod.reta_exigida_m(op.velocidade, op.freio)
     v = limite_kmh(op)
     if v is None:
         return config.RETA_DISTANCIA_M
@@ -138,7 +141,7 @@ def criar_ego(world, op, log):
         indice = op.spawn
         desvio = reta.desvio_max(waypoint_de(pontos[indice]), distancia, config.RETA_PASSO_M)
     if desvio > config.RETA_DESVIO_MAX_GRAUS:
-        if op.cenario == "ccrs":
+        if op.cenario in ("ccrs", "frenagem"):
             pedido, saida = "a %.0f km/h" % op.velocidade, "Reduza --velocidade (ou use outro mapa)."
         else:
             pedido = "com %d passos (limite %s)" % (
@@ -315,6 +318,10 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         elif cenario:              # CCRs: o PI mira o meio da faixa [v, v + 1] do protocolo
             pi = piloto.PilotoPI(op.velocidade + config.CCRS_SETPOINT_ACIMA_KMH, op.passo)
             controle = _pilotar(ego, pi, controle, malha)
+        frenagem = None
+        if op.cenario == "frenagem":   # Etapa 6: o "piloto" acelera, segura e freia com --freio fixo
+            frenagem = pi = frenagem_mod.CenarioFrenagem(op.velocidade, op.freio, op.passo)
+            controle = _pilotar(ego, pi, controle, malha)
         inicio = ego.get_location()
         if radar:
             radar.atualizar()          # quadros da 1ª transmissão: 0x201, 0x700 e a 1ª lista de objetos
@@ -331,6 +338,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             vis.seguir()
 
         n_passos = cenario.teto if cenario else op.passos
+        if frenagem:
+            n_passos = frenagem_mod.teto_passos(op.velocidade, op.freio, op.passo)
         log("medindo %s%d passos de %.0f ms (%s, %s, %s)..." % (
             "até o fim do teste, no máximo " if cenario else "", n_passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre",
             "ponte no %s" % getattr(bus, "channel_info", "barramento do veículo") if ponte else "sem ponte")
@@ -381,6 +390,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             if cenario:
                 cenario.registrar(i, frame)
                 terminou = cenario.terminou(colisoes)
+            if frenagem:
+                terminou = frenagem.registrar(i, velocidade_kmh(ego), ego.get_location())
             lacos.append(relogio() - inicio_laco)
             if vis:
                 vis.passo(i)
@@ -416,6 +427,12 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
                 "aplica": False, "motivo": "laço sem amostras depois do aquecimento (a ECU não respondeu)"}
         else:
             r["veredito"] = ("REPROVADA: colisão (%d eventos)" % r["colisoes"]["n"]) if r["colisoes"]["n"] else "ok"
+        if frenagem:
+            r["passos"] = len(tempos)
+            r["frenagem"] = frenagem.avaliar(teto_atingido=len(tempos) >= n_passos)
+            if r["colisoes"]["n"]:
+                r["frenagem"].update(ok=False, motivo="colisão durante a frenagem")
+            r["veredito"] = "ok" if r["frenagem"]["ok"] else "FALHA: %s" % r["frenagem"]["motivo"]
         if malha:
             _veredito_da_ecu(r)
         if gravacao is not None:
@@ -461,6 +478,8 @@ def codigo_de_saida(r):
     if r.get("ccrs"):
         veredito = r["ccrs"]["veredito"]
         return CODIGO_VEREDITO[veredito]
+    if r.get("frenagem") and not r["frenagem"]["ok"]:
+        return COLISAO if r.get("colisoes", {}).get("n") else ERRO
     return COLISAO if r.get("colisoes", {}).get("n") else OK
 
 
@@ -583,6 +602,16 @@ def descrever(r):
         linha += " | radar: %d ciclos, até %d objetos, leitura p99 %.3f ms, %d erros de envio" % (
             rd["ciclos_objetos"], rd["objetos_max"], leitura, rd["erros_envio"])
     c = r.get("colisoes")
+    f = r.get("frenagem")
+    if f:
+        if f["ok"]:
+            linha += (" | frenagem %.0f km/h, pedal %.2f: MFDD %.2f m/s² (90-10 %%: %.2f), pico %.2f m/s², "
+                      "parada em %.1f m e %.2f s, subida até a metade %.2f s" % (
+                          f["velocidade_kmh"], f["freio"], f["mfdd_m_s2"], f["decel_media_90_10_m_s2"],
+                          f["decel_pico_100ms_m_s2"],
+                          f["distancia_parada_m"], f["tempo_parada_s"], f["subida_ate_metade_s"] or float("nan")))
+        else:
+            linha += " | frenagem: FALHA (%s)" % f["motivo"]
     if r.get("ccrs"):
         linha += " | " + descrever_ccrs(r["ccrs"])
     elif c and c["n"]:
@@ -632,12 +661,14 @@ def descrever_ccrs(c):
 
 def argumentos(argv=None):
     p = argparse.ArgumentParser(prog="python -m ncap.run", description=__doc__.split("\n")[0])
-    p.add_argument("--cenario", choices=("parado", "andando", "ccrs"), default="parado",
+    p.add_argument("--cenario", choices=("parado", "andando", "ccrs", "frenagem"), default="parado",
                    help="ccrs: alvo parado na mesma faixa (Euro NCAP AEB C2C v4.3.1); o teste termina "
                         "no contato, com o ego parado ou passando o alvo (--passos não vale)")
     p.add_argument("--velocidade", type=float, default=config.CCRS_VELOCIDADE_PADRAO_KMH,
                    help="CCRs: velocidade de teste do ego em km/h (%g a %g)" % (
                        config.CCRS_VELOCIDADE_MIN_KMH, config.CCRS_VELOCIDADE_MAX_KMH))
+    p.add_argument("--freio", type=float, default=1.0,
+                   help="frenagem (Etapa 6): pedal de freio fixo, de 0 a 1, depois de chegar a --velocidade")
     p.add_argument("--sobreposicao", type=int, default=100,
                    help="CCRs: sobreposição em %% (só 100 nesta etapa; a matriz é da Etapa 7)")
     p.add_argument("--alvo-lateral", type=float, default=0.0,
@@ -692,6 +723,14 @@ def argumentos(argv=None):
         op.renderizacao = "manter"
     elif op.renderizacao is None:
         op.renderizacao = "desligar"
+    if op.cenario == "frenagem":
+        if not 0.0 < op.freio <= 1.0:
+            p.error("--freio tem que estar em (0, 1]")
+        if not config.CCRS_VELOCIDADE_MIN_KMH <= op.velocidade <= config.CCRS_VELOCIDADE_MAX_KMH:
+            p.error("--velocidade da frenagem: de %g a %g km/h" % (config.CCRS_VELOCIDADE_MIN_KMH,
+                                                                  config.CCRS_VELOCIDADE_MAX_KMH))
+        if op.ecu != "nenhuma":
+            p.error("a frenagem mede o CARLA sem a ECU: não combina com --ecu")
     if op.ecu != "nenhuma" and op.sem_ponte:
         p.error("--ecu %s precisa da ponte (o 0x110 fecha o passo): não combina com --sem-ponte" % op.ecu)
     if op.passos <= op.aquecimento:

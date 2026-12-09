@@ -14,10 +14,11 @@ na gravação, o frame em que ela começou e os passos do T0 e do impacto.
      velocidade (set_replayer_time_factor) e --a-partir t0 começa 1 s antes do T0;
   4. acompanha o tempo do replay pelos ticks do servidor e marca o T0 e o impacto (terminal e
      texto no mundo, sobre o ego do replay) e mede o FPS do servidor (informação);
-     a cada VISUAL_TEXTO_PASSOS, desenha sobre o ego o texto amarelo do --visual (velocidade,
-     DistLong e TTC), refeito do JSON pelo textos_do_painel (feat/replay-painel): os desenhos
-     do --visual não ficam na gravação. Um tick do servidor cobre 1 ou 2 passos: o texto pode
-     sair até ~1 passo deslocado (o mesmo limite das marcas);
+     sobre o ego, o texto amarelo do --visual (velocidade, DistLong e TTC), refeito do JSON pelo
+     textos_do_painel (feat/replay-painel): os desenhos do --visual não ficam na gravação. O
+     valor troca a cada VISUAL_TEXTO_PASSOS; o texto é redesenhado a cada tick do servidor, na
+     posição atual do ego, com vida de ~2 quadros. As marcas ficam 1 m acima dele. Um tick do
+     servidor cobre 1 ou 2 passos: o valor pode trocar até ~1 passo deslocado;
   5. no finally (também no Ctrl+C e no SIGTERM, com os sinais ignorados): stop_replayer(False)
      e confere, como os etapa-N.sh, que o servidor está assíncrono e sem vehicle.*/sensor.*.
      Medido no 0.9.15: quando o replay chega ao fim sozinho, o stop_replayer(False) NÃO remove
@@ -185,7 +186,8 @@ def _marcar(world, texto, log):
     if hero is None:
         return False
     loc = hero.get_transform().location
-    world.debug.draw_string(carla.Location(x=loc.x, y=loc.y, z=loc.z + config.VISUAL_TEXTO_ALTURA_M),
+    z = loc.z + config.VISUAL_TEXTO_ALTURA_M + config.REPLAY_MARCA_ACIMA_M     # acima do painel
+    world.debug.draw_string(carla.Location(x=loc.x, y=loc.y, z=z),
                             texto, draw_shadow=True, color=carla.Color(255, 64, 64), life_time=3.0)
     return True
 
@@ -277,15 +279,17 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
         log("  marca em %.2f s do replay: %s" % (t, texto))
     resultado = {"arquivo": op.arq, "mapa": mapa, "duracao_s": duracao, "inicio_s": inicio, "fator": op.fator,
                  "marcas": [{"t_s": t, "texto": x, "vista": False, "no_mundo": False} for t, x in pendentes]}
-    # painel (o texto amarelo do --visual): a cada VISUAL_TEXTO_PASSOS do tempo da gravação, o
-    # texto daquele passo; o life_time é de relógio, então vale 1,5 bloco dividido pelo fator
+    # painel (o texto amarelo do --visual): o VALOR troca a cada VISUAL_TEXTO_PASSOS do tempo da
+    # gravação (o texto do 1º passo do bloco, como no --visual), mas o texto é redesenhado a cada
+    # tick do servidor, na posição atual do ego, e vive só ~REPLAY_PAINEL_VIDA_QUADROS quadros: o
+    # draw_string fica no ponto do mundo, e um texto que vivesse um bloco inteiro ficaria para trás
+    # do ego (visto na 680M: dois textos, um embaixo do outro)
     textos, info_painel = textos_do_painel(r)
     for aviso in info_painel["avisos"]:
         log("  aviso (painel): %s" % aviso)
-    resultado["painel"] = dict(info_painel, textos=len(textos), textos_desenhados=0)
+    resultado["painel"] = dict(info_painel, textos=len(textos), textos_desenhados=0, blocos=0)
     desloc = g["frame0"] - g["frame_inicio"] - 1          # o inverso do tempo_do_passo
-    vida = 1.5 * config.VISUAL_TEXTO_PASSOS * g["passo_s"] / op.fator
-    bloco_desenhado, cache = None, {}
+    bloco_mostrado, cache = None, {}
     try:
         client.set_replayer_time_factor(op.fator)
         resposta = client.replay_file(op.arq, inicio, 0.0, g["ego_id"])
@@ -293,16 +297,22 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
         fim_s = (duracao or 0.0) + 0.5
         snap = world.wait_for_tick(config.TIMEOUT_S)
         e0, w0, ticks = snap.timestamp.elapsed_seconds, relogio(), 0
+        e_anterior = e0
         t = inicio
         while t < fim_s:
             snap = world.wait_for_tick(config.TIMEOUT_S)
             ticks += 1
+            dt, e_anterior = snap.timestamp.elapsed_seconds - e_anterior, snap.timestamp.elapsed_seconds
             t = inicio + (snap.timestamp.elapsed_seconds - e0) * op.fator
             p = int(round(t / g["passo_s"])) - desloc
-            if 0 <= p < len(textos) and p // config.VISUAL_TEXTO_PASSOS != bloco_desenhado:
-                bloco_desenhado = p // config.VISUAL_TEXTO_PASSOS
-                if _escrever_painel(world, cache, textos[bloco_desenhado * config.VISUAL_TEXTO_PASSOS], vida):
+            if 0 <= p < len(textos):
+                bloco = p // config.VISUAL_TEXTO_PASSOS
+                vida = config.REPLAY_PAINEL_VIDA_QUADROS * (dt if dt > 0 else 1.0 / 30)
+                if _escrever_painel(world, cache, textos[bloco * config.VISUAL_TEXTO_PASSOS], vida):
                     resultado["painel"]["textos_desenhados"] += 1
+                    if bloco != bloco_mostrado:
+                        bloco_mostrado = bloco
+                        resultado["painel"]["blocos"] += 1
             for m in resultado["marcas"]:
                 if not m["vista"] and t >= m["t_s"]:
                     m["vista"] = True
@@ -310,8 +320,9 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
         segundos = relogio() - w0
         resultado["fps_servidor"] = ticks / segundos if segundos > 0 else None
         resultado["ticks"] = ticks
-        log("fim do replay: %d ticks do servidor em %.1f s (%.1f FPS); textos do painel desenhados: %d" % (
-            ticks, segundos, resultado["fps_servidor"] or 0.0, resultado["painel"]["textos_desenhados"]))
+        log("fim do replay: %d ticks do servidor em %.1f s (%.1f FPS); painel: %d desenhos, %d valores" % (
+            ticks, segundos, resultado["fps_servidor"] or 0.0, resultado["painel"]["textos_desenhados"],
+            resultado["painel"]["blocos"]))
     finally:
         resultado["fim"] = encerrar(client, world, log, antes)
     return resultado

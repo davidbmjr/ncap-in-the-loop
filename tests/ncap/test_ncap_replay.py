@@ -56,7 +56,7 @@ class Mundo:
 
     def _desenhar(self, loc, texto, **k):
         self.desenhos.append(texto)
-        self.desenhos_k.append((texto, k))
+        self.desenhos_k.append((texto, dict(k, loc=loc)))
 
     def get_settings(self):
         return SimpleNamespace(synchronous_mode=self.sincrono)
@@ -332,32 +332,34 @@ def _gravacao_com_painel(tmp_path, n=1284):
 
 
 @pytest.mark.parametrize("fator", [1.0, 2.0, 0.5])
-def test_replay_desenha_o_painel_amarelo_a_cada_bloco(tmp_path, fator):
-    """Um texto por bloco de VISUAL_TEXTO_PASSOS do tempo da gravação, o do 1º passo do bloco
-    (o --visual desenha no i % 10 == 0), em amarelo, com life_time de 1,5 bloco / fator."""
+def test_replay_redesenha_o_painel_a_cada_tick_no_ego(tmp_path, fator):
+    """O texto é redesenhado a CADA tick do servidor, na posição atual do ego, com vida de
+    ~REPLAY_PAINEL_VIDA_QUADROS quadros (não fica para trás no mundo); o VALOR só troca a cada
+    VISUAL_TEXTO_PASSOS (o texto do 1º passo do bloco, como no --visual). As marcas ficam
+    REPLAY_MARCA_ACIMA_M acima do painel."""
     _sem_radar_dbc()
     arq, r = _gravacao_com_painel(tmp_path)
     esperados, _ = replay.textos_do_painel(r)
     m = Mundo()
     res = replay.reproduzir(Cliente(m), opcoes(arq, "--fator", str(fator)), log=lambda *a: None)
+    cfg, k_bloco = replay.config, replay.config.VISUAL_TEXTO_PASSOS
+    # o mundo falso anda 0,05 s por tick: o tick k é o tempo k * 0,05 * fator da gravação
+    desloc = GRAVACAO["frame0"] - GRAVACAO["frame_inicio"] - 1
+    passos = [int(round(k * 0.05 * fator / GRAVACAO["passo_s"])) - desloc for k in range(1, res["ticks"] + 1)]
+    no_trecho = [p for p in passos if 0 <= p < len(esperados)]
     amarelos = [(t, k) for t, k in m.desenhos_k if k["color"] == (255, 255, 0)]
-    k_bloco = replay.config.VISUAL_TEXTO_PASSOS
-    assert amarelos and res["painel"]["textos_desenhados"] == len(amarelos)
+    assert [t for t, _ in amarelos] == [esperados[(p // k_bloco) * k_bloco] for p in no_trecho]
+    assert res["painel"]["textos_desenhados"] == len(amarelos) == len(no_trecho)
+    assert res["painel"]["blocos"] == len({p // k_bloco for p in no_trecho})
     assert res["painel"]["radar"] and res["painel"]["velocidade"] and res["painel"]["textos"] == 1284
-    for texto, k in amarelos:
-        assert texto in esperados[::k_bloco]
-        assert k["life_time"] == pytest.approx(1.5 * k_bloco * GRAVACAO["passo_s"] / fator)
-        assert k["draw_shadow"] is True
-    textos = [t for t, _ in amarelos]
-    assert len(set(textos)) == len(textos)                                 # um por bloco
-    assert [esperados[::k_bloco].index(t) for t in textos] == sorted(esperados[::k_bloco].index(t) for t in textos)
-    if fator >= 1.0:          # 0,05 s de servidor x fator >= 0,05 s: os passos andam de 5 em 5 ou mais
-        assert len(amarelos) >= 1284 // k_bloco // (2 if fator > 1 else 1) - 1
-    else:                     # câmera lenta: nenhum bloco pulado
-        assert textos == esperados[::k_bloco]
-    # as marcas vermelhas continuam
-    assert [t for t, k in m.desenhos_k if k["color"] == (255, 64, 64)] == [
-        "T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    for _, k in amarelos:
+        assert k["life_time"] == pytest.approx(cfg.REPLAY_PAINEL_VIDA_QUADROS * 0.05)   # 2 quadros, com qualquer fator
+        assert k["draw_shadow"] is True and k["loc"]["z"] == pytest.approx(cfg.VISUAL_TEXTO_ALTURA_M)
+    # as marcas vermelhas continuam, acima do painel
+    marcas = [(t, k) for t, k in m.desenhos_k if k["color"] == (255, 64, 64)]
+    assert [t for t, _ in marcas] == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    for _, k in marcas:
+        assert k["loc"]["z"] == pytest.approx(cfg.VISUAL_TEXTO_ALTURA_M + cfg.REPLAY_MARCA_ACIMA_M)
 
 
 def test_replay_sem_dados_do_painel_nao_desenha_texto_amarelo(gravacao):

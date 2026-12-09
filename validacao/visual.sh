@@ -201,11 +201,23 @@ mutante ncap/replay.py "${WORK}/replay_painel_sem_quantizar.py" \
             painel.objetos = [(o["x"], o["y"], o["vx"]) for o in h["objetos"]]'
 negativo_pytest "painel: DistLong e VrelLong quantizadas pelos quadros (mutante: a verdade do histórico)" replay_painel_sem_quantizar \
     "test_painel_quantiza_como_o_can" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_sem_quantizar.py"
-mutante ncap/replay.py "${WORK}/replay_painel_vida_sem_fator.py" \
-    '    vida = 1.5 * config.VISUAL_TEXTO_PASSOS * g["passo_s"] / op.fator' \
-    '    vida = 1.5 * config.VISUAL_TEXTO_PASSOS * g["passo_s"]'
-negativo_pytest "painel: life_time de relógio dividido pelo --fator (mutante: sem o fator)" replay_painel_vida_sem_fator \
-    "test_replay_desenha_o_painel_amarelo_a_cada_bloco" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_vida_sem_fator.py"
+# desenho: redesenhado a cada tick no ego, com vida curta (senão o texto anterior fica para trás no
+# mundo: dois textos, visto na 680M); marcas acima do painel
+mutante ncap/replay.py "${WORK}/replay_painel_so_no_bloco.py" \
+    "            if 0 <= p < len(textos):" \
+    "            if 0 <= p < len(textos) and p // config.VISUAL_TEXTO_PASSOS != bloco_mostrado:"
+negativo_pytest "painel: redesenhado a cada tick no ego (mutante: só quando o valor troca)" replay_painel_so_no_bloco \
+    "test_replay_redesenha_o_painel_a_cada_tick_no_ego" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_so_no_bloco.py"
+mutante ncap/replay.py "${WORK}/replay_painel_vida_longa.py" \
+    "                vida = config.REPLAY_PAINEL_VIDA_QUADROS * (dt if dt > 0 else 1.0 / 30)" \
+    '                vida = 1.5 * config.VISUAL_TEXTO_PASSOS * g["passo_s"] / op.fator'
+negativo_pytest "painel: vida de ~2 quadros (mutante: 1,5 bloco, o texto anterior fica para trás)" replay_painel_vida_longa \
+    "test_replay_redesenha_o_painel_a_cada_tick_no_ego" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_vida_longa.py"
+mutante ncap/replay.py "${WORK}/replay_marca_na_altura_do_painel.py" \
+    "    z = loc.z + config.VISUAL_TEXTO_ALTURA_M + config.REPLAY_MARCA_ACIMA_M     # acima do painel" \
+    "    z = loc.z + config.VISUAL_TEXTO_ALTURA_M     # acima do painel"
+negativo_pytest "marcas do T0/impacto acima do painel (mutante: na mesma altura, uma cobre a outra)" replay_marca_na_altura_do_painel \
+    "test_replay_redesenha_o_painel_a_cada_tick_no_ego" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_marca_na_altura_do_painel.py"
 
 echo; echo "== 4. ncap.run --visual, servidor com janela (servidor.py, medir_desempenho)"
 mutante ncap/run.py "${WORK}/run_visual_desliga.py" \

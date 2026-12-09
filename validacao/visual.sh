@@ -357,9 +357,21 @@ elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1 && ip link show dev
     ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"
     esperar "servidor assíncrono, no Town04 e sem vehicle/sensor antes (${ANTES})" \
         test "${ANTES}" = "False None False Town04 atores=0"
-    pytest_carla() { NCAP_VISUAL_CARLA=1 "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/test_ncap_visual_carla.py -v -s \
-                     > "${EVID}/pytest_carla_visual.txt" 2>&1; }
-    esperar "pytest -m carla: CCRs 50 km/h igual nas 4 combinações (V_impact 50,4897519399514, passo 1283) e replay limpo" pytest_carla
+    # chk_pytest_visual ARQ: rc 0 não basta (com tudo pulado o rc também é 0): exige passed > 0,
+    # nenhum SKIPPED no -rs e nenhum failed/error no resumo final
+    chk_pytest_visual() {
+        local fim; fim=$(grep -E "^=+ .*(passed|failed|skipped|error).* in [0-9.]+s" "$1" | tail -1)
+        [[ "${fim}" =~ ([0-9]+)\ passed ]] && [[ ${BASH_REMATCH[1]} -gt 0 ]] \
+            && ! grep -qE "^SKIPPED" "$1" && ! grep -qE "skipped|failed|error" <<< "${fim}"
+    }
+    pytest_carla() { NCAP_VISUAL_CARLA=1 "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/test_ncap_visual_carla.py -v -s -rs \
+                     > "${EVID}/pytest_carla_visual.txt" 2>&1 && chk_pytest_visual "${EVID}/pytest_carla_visual.txt"; }
+    esperar "pytest -m carla: CCRs 50 km/h igual nas 4 combinações (V_impact 50,4897519399514, passo 1283) e replay limpo; passed > 0 e nenhum pulado" pytest_carla
+    grep -E "^=+ .* in [0-9.]+s" "${EVID}/pytest_carla_visual.txt" | tail -1
+    # negativo: sem NCAP_VISUAL_CARLA, todos pulam (sem tocar no servidor), o rc é 0, e a verificação tem que reprovar
+    pytest_carla_sem_variavel() { env -u NCAP_VISUAL_CARLA "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/test_ncap_visual_carla.py -v -rs \
+                     > "${EVID}/pytest_carla_visual_sem_variavel.txt" 2>&1 && chk_pytest_visual "${EVID}/pytest_carla_visual_sem_variavel.txt"; }
+    negativo "testes visuais com o CARLA têm que passar, não só terminar com rc=0 (sem NCAP_VISUAL_CARLA: todos pulados)" pytest_carla_sem_variavel
     grep -oE "VISUAL: .*" "${EVID}/pytest_carla_visual.txt" | tee "${EVID}/visual_carla_resumo.txt"
     tail -1 "${EVID}/pytest_carla_visual.txt"
     # efeito do gravador no laço (sem o visual): a D1 tem que continuar valendo com o --gravar

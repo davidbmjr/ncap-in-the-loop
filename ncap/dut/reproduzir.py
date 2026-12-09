@@ -190,6 +190,10 @@ def texto(r):
                   l.get("media_us", float("nan")), l.get("p50_us", float("nan")), l.get("p99_us", float("nan")),
                   l.get("max_us", float("nan")), l.get("n", 0))]
     for nome, i in r["instantes"].items():
+        if i["j_esperado"] is None and i["j_ecu"] is None:
+            linhas.append("frenagem %s (TTC <= %.1f s): o TTC real não chega ao limiar, e a ECU não pediu" % (
+                nome, i["limiar_ttc_s"]))
+            continue
         linhas.append("frenagem %s (TTC <= %.1f s): esperado j=%s ± %s, ECU j=%s (diferença %s) -> %s" % (
             nome, i["limiar_ttc_s"], i["j_esperado"], i["tolerancia_passos"], i["j_ecu"], i["diferenca_passos"],
             "ok" if i["ok"] else "FORA"))

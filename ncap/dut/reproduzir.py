@@ -28,7 +28,6 @@ Códigos: 0 tudo certo; 1 algum item reprovado; 3 vcan0/vcan2 ausente; 4 barrame
 import argparse
 import json
 import os
-import select
 import signal
 import subprocess
 import sys
@@ -40,6 +39,7 @@ from ncap import config, maquina
 from ncap import ponte as ponte_mod
 from ncap import radar as radar_mod
 from ncap.dut import aeb_ecu, latencia, log_ccrs
+from ncap.dut.processo import esperar_linha  # noqa: F401  (também usado pelos testes)
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OK, REPROVADO, VCAN_AUSENTE, OCUPADO, ECU_NAO_PRONTA, RADAR_DBC_AUSENTE = 0, 1, 3, 4, 5, 10
@@ -72,19 +72,6 @@ def em_silencio(canais, segundos=0.3):
                 b.shutdown()
             except Exception:  # noqa: BLE001
                 pass
-
-
-def esperar_linha(proc, prefixo, timeout):
-    fim = time.monotonic() + timeout
-    while time.monotonic() < fim:
-        if proc.poll() is not None:
-            return False
-        pronto, _, _ = select.select([proc.stdout], [], [], 0.1)
-        if pronto:
-            linha = proc.stdout.readline()
-            if linha.startswith(prefixo):
-                return True
-    return False
 
 
 def comando_ecu(pasta, python):

@@ -1,6 +1,6 @@
 """ECU de AEB em software (Etapa 5): o equipamento sob teste, num processo separado.
 
-Uso:  python -m ncap.dut.aeb_ecu [--bus vcan] [--log ARQ.jsonl] [--json RESUMO.json]
+Uso:  python -m ncap.dut.aeb_ecu [--bus vcan] [--log ARQ.jsonl] [--json RESUMO.json] [--pai-pid PID]
 
 Lê o barramento do veículo (0x110 VehicleSpeed, 0x121 Accel) e o do radar (0x60A/0x60B do
 ARS408 emulado), decide com a função pura ncap/dut/aeb_logica.decidir e publica no barramento
@@ -21,11 +21,19 @@ do kernel no candump).
 SIGTERM/SIGINT: o handler é idempotente (CLAUDE.md, Etapa 0): ignora os sinais seguintes e
 pede a parada; o laço sai no próximo recv (no máximo 0,1 s) e o finally fecha os barramentos.
 
+--pai-pid PID (Etapa 6: a ECU filha do run.py): a ECU não pode sobreviver ao pai, senão ela
+continua respondendo 0x0A0 e contamina as execuções seguintes. Duas defesas: o
+prctl(PR_SET_PDEATHSIG, SIGTERM) do Linux (o kernel manda o SIGTERM quando o pai morre, mesmo
+num SIGKILL) e a conferência do getppid() a cada volta do laço (a cada 0x110 e a cada timeout
+do recv). O pai que já morreu antes do prctl é pego pela conferência logo em seguida.
+
 Códigos de saída: 0 parou por sinal ou fim; 1 erro; 2 --bus valuecan (não implementado);
 4 barramento indisponível; 10 radar.dbc ausente (fica fora do git).
 """
 import argparse
+import ctypes
 import json
+import os
 import signal
 import sys
 import time
@@ -43,6 +51,7 @@ ID_LISTA, ID_OBJETO = radar_mod.ID_STATUS, radar_mod.ID_GERAL     # 0x60A, 0x60B
 ID_PEDIDO, ID_STATUS = 0x0A0, 0x0A1
 OK, ERRO, BUS_NAO_IMPLEMENTADO, BUS_INDISPONIVEL, RADAR_DBC_AUSENTE = 0, 1, 2, 4, 10
 SEM_ALVO_ID = 255
+PR_SET_PDEATHSIG = 1        # linux/prctl.h
 
 
 def carregar_dbc(caminho=None):
@@ -228,7 +237,27 @@ class Ecu:
         }
 
 
-_parar = {"pedido": False}
+_parar = {"pedido": False, "motivo": None}
+_getppid = os.getppid
+
+
+def avisar_quando_o_pai_morrer(sinal=signal.SIGTERM):
+    """prctl(PR_SET_PDEATHSIG): o kernel manda o sinal quando o pai morre. True se ligou."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(PR_SET_PDEATHSIG, int(sinal), 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def deve_parar(pai_pid):
+    """Pedido por sinal, ou o pai (--pai-pid) não é mais o pai (morreu: a ECU foi adotada)."""
+    if _parar["pedido"]:
+        return True
+    if pai_pid is not None and _getppid() != pai_pid:
+        _parar["pedido"], _parar["motivo"] = True, "pai morreu (pid %d)" % pai_pid
+        return True
+    return False
 
 
 def _sinal(signum, frame):
@@ -236,6 +265,7 @@ def _sinal(signum, frame):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     _parar["pedido"] = True
+    _parar["motivo"] = _parar["motivo"] or "sinal %d" % signum
 
 
 def argumentos(argv=None):
@@ -243,6 +273,8 @@ def argumentos(argv=None):
     p.add_argument("--bus", choices=barramento.opcoes(), default=config.BUS_PADRAO)
     p.add_argument("--log", help="uma linha JSON por 0x110 (diagnóstico)")
     p.add_argument("--json", help="resumo ao sair")
+    p.add_argument("--pai-pid", type=int,
+                   help="sai sozinha quando este processo (o run.py) morrer (PR_SET_PDEATHSIG + getppid)")
     return p.parse_args(argv)
 
 
@@ -251,9 +283,15 @@ def main(argv=None, fabrica_bus=None):
     if not radar_mod.dbc_existe():
         print("ERRO: %s" % radar_mod.mensagem_dbc_ausente(), file=sys.stderr)
         return RADAR_DBC_AUSENTE
-    _parar["pedido"] = False
+    _parar["pedido"], _parar["motivo"] = False, None
     signal.signal(signal.SIGTERM, _sinal)
     signal.signal(signal.SIGINT, _sinal)
+    if op.pai_pid is not None:
+        if not avisar_quando_o_pai_morrer():
+            print("aviso: prctl(PR_SET_PDEATHSIG) indisponível; só a conferência do getppid", file=sys.stderr)
+        if deve_parar(op.pai_pid):         # o pai morreu antes do prctl
+            print("ECU: %s antes de começar; saindo" % _parar["motivo"], file=sys.stderr)
+            return OK
     try:
         barramentos = barramento.abrir(op.bus, **({"fabrica": fabrica_bus} if fabrica_bus else {}))
     except barramento.NaoImplementado as erro:
@@ -270,7 +308,7 @@ def main(argv=None, fabrica_bus=None):
         ecu = Ecu(barramentos["veiculo"], barramentos["radar"], log=log)
         print("ECU pronta: %s" % ", ".join("%s=%s" % (p, getattr(b, "channel_info", "?"))
                                              for p, b in sorted(barramentos.items())), flush=True)
-        ecu.rodar(parar=lambda: _parar["pedido"])
+        ecu.rodar(parar=lambda: deve_parar(op.pai_pid))
     except Exception as erro:  # noqa: BLE001
         print("ERRO: %s" % erro, file=sys.stderr)
         codigo = ERRO
@@ -285,9 +323,11 @@ def main(argv=None, fabrica_bus=None):
         try:
             if ecu is not None:
                 r = ecu.resumo()
-                print("ECU: %d quadros 0x110, %s, %d listas (%d incompletas), %d erros de envio; 1º freio: %s"
-                      % (r["quadros_0x110"], r["enviados"], r["listas_radar"], r["listas_incompletas"],
-                         r["erros_envio"], r["primeiro_freio"]), flush=True)
+                r["parada"] = _parar["motivo"]
+                print("ECU: %d quadros 0x110, %s, %d listas (%d incompletas), %d erros de envio; 1º freio: %s;"
+                      " parada: %s" % (r["quadros_0x110"], r["enviados"], r["listas_radar"],
+                                       r["listas_incompletas"], r["erros_envio"], r["primeiro_freio"],
+                                       r["parada"] or "fim"), flush=True)
                 if op.json:
                     with open(op.json, "w", encoding="utf-8") as f:
                         json.dump(r, f, ensure_ascii=False, indent=1)

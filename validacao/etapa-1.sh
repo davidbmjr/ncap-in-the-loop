@@ -583,7 +583,12 @@ c = carla.Client("localhost", 2000); c.set_timeout(10)
 s = c.get_world().get_settings()
 print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode)' 2>/dev/null
 }
-if porta_aberta; then
+# feat/gravacao-replay: um servidor COM janela (UP_NCAP_JANELA=1) não vale para validar
+# (o tick passa a medir a renderização): a seção do CARLA falha com a instrução e não roda.
+servidor_com_janela() { [[ "$("${PY}" -c 'from ncap import servidor as s; print(s.com_janela(s.estado()))' 2>/dev/null)" == True ]]; }
+if servidor_com_janela; then
+    falha "servidor do CARLA COM janela (sem -RenderOffScreen): as validações exigem o servidor sem janela; a seção do CARLA não rodou. Suba sem janela: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
+elif porta_aberta; then
     ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"
     pytest_carla() { "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/ -v > "${EVID}/pytest_carla.txt" 2>&1; }
     esperar "pytest -m carla (run.py de verdade, 4 execuções curtas + SIGINT/SIGTERM)" pytest_carla

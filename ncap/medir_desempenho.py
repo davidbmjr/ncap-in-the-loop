@@ -254,7 +254,11 @@ def medir(client, passo, passos, saida, log, bus=None, sem_ponte=False, renderiz
             argv.append("--sem-ponte")
         if sem_radar:
             argv.append("--sem-radar")
-        r = run.executar(client, run.argumentos(argv), log=log, bus=bus, bus_radar=bus_radar)
+        op_run = run.argumentos(argv)
+        if op_run.visual or op_run.gravar:
+            # nunca medir com o visual (renderização) ou o gravador (escreve a cada frame)
+            raise ValueError("o medir_desempenho não aceita --visual nem --gravar")
+        r = run.executar(client, op_run, log=log, bus=bus, bus_radar=bus_radar)
         r["maquina_execucao"] = r.pop("maquina")
         r["criterio_laco"] = estatisticas.avaliar_laco(r)
         with open(os.path.join(saida, "desempenho_%s.json" % nome_execucao(r)), "w", encoding="utf-8") as f:
@@ -299,6 +303,12 @@ def main(argv=None):
         client.set_timeout(config.TIMEOUT_S)
         inicio = maquina.estado()
         processo = servidor_local.estado(op.host, op.porta)
+        if servidor_local.com_janela(processo):
+            # feat/gravacao-replay: com janela, o tick mede a renderização, não o laço
+            print("ERRO: servidor com janela (sem -RenderOffScreen): os números de desempenho não valem. "
+                  "Suba sem janela: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh (sem UP_NCAP_JANELA)",
+                  file=sys.stderr)
+            return run.SERVIDOR_COM_JANELA
         print("servidor: %s" % (processo["linha"] or "?"))
         print("servidor: %s" % servidor_local.descrever_uso(processo.get("uso")))
         for aviso in processo["avisos"]:

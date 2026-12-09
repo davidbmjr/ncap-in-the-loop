@@ -2,6 +2,7 @@
 
 Uso:  python -m ncap.run [--cenario parado|andando] [--passos N] [--realtime]
                          [--bus vcan|valuecan] [--passo S] [--sem-ponte] [--sem-radar] [--json ARQ]
+                         [--visual] [--gravar ARQ]
 
 O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   1. guarda as configurações do mundo e recusa um servidor que já esteja em
@@ -26,17 +27,26 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
   6. no finally (também no Ctrl+C e no SIGTERM): destrói o ego e restaura as
      configurações originais, com os sinais ignorados durante a limpeza.
 
+Validação visual (feat/gravacao-replay; não muda a simulação):
+  --gravar ARQ: client.start_recorder (caminho ABSOLUTO; um nome sem diretório vai para
+     validacao/evidencias/gravacoes/) antes de criar o ego, e stop_recorder no finally;
+     sem --json, o relatório vai para ARQ.json (o python -m ncap.replay lê dele o ego);
+  --visual: renderização ligada (--renderizacao manter), sem --realtime; câmera seguindo o
+     ego e texto no mundo com o que a ECU vai ver no CAN (ncap/visual.py). A D1 não se aplica.
+
 Códigos de saída: 0 ok; 1 erro; 2 --bus não implementado; 3 servidor já
 síncrono; 4 barramento CAN indisponível; 5 reta insuficiente para o "andando";
 6 colisão (execução reprovada; o JSON é gravado); 7 CCRs reprovado; 8 CCRs
 inválido (no CCRs, 0 = aprovado); 9 mapa errado; 10 radar.dbc ausente (o radar
 ligado precisa do ncap/dbc/radar.dbc, que fica fora do git; --sem-radar desliga);
-130 interrompido (depois da limpeza).
+11 servidor com janela (só o medir_desempenho recusa); 12 mapa da gravação diferente
+do servidor (só o ncap.replay); 130 interrompido (depois da limpeza).
 """
 import argparse
 import datetime
 import json
 import math
+import os
 import signal
 import sys
 import time
@@ -48,11 +58,13 @@ from ncap import ponte as ponte_mod
 from ncap.ponte import Ponte
 from ncap import radar as radar_mod
 from ncap import servidor as servidor_local
+from ncap import visual as visual_mod
 from ncap.tempo_real import RelogioTempoReal
 
 OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
 RETA_INSUFICIENTE, COLISAO, MAPA_ERRADO = 5, 6, 9
 RADAR_DBC_AUSENTE = 10
+SERVIDOR_COM_JANELA, MAPA_DA_GRAVACAO = 11, 12   # medir_desempenho e ncap.replay
 CCRS_REPROVADO, CCRS_INVALIDO = 7, 8          # CCRs: 0 aprovado, 7 reprovado, 8 inválido
 CODIGO_VEREDITO = {"aprovado": OK, "reprovado": CCRS_REPROVADO, "inválido": CCRS_INVALIDO}
 
@@ -126,8 +138,29 @@ def criar_ego(world, op, log):
     return ego, indice, waypoint_de(pontos[indice])
 
 
-def limpar(world, original, atores, configurou, log, client=None):
+def caminho_gravacao(arq):
+    """Caminho ABSOLUTO da gravação: o servidor roda com o HOME do up_ncap, e um caminho
+    relativo iria parar no .carla_home/. Um nome sem diretório vai para GRAVACOES_DIR."""
+    if not os.path.dirname(arq):
+        arq = os.path.join(config.GRAVACOES_DIR, arq)
+    return os.path.abspath(arq)
+
+
+def parar_gravacao(client, gravacao, log):
+    """stop_recorder e o tamanho do arquivo; num try próprio (nunca impede a limpeza)."""
+    try:
+        client.stop_recorder()
+        caminho = gravacao["arquivo"]
+        gravacao["tamanho_bytes"] = os.path.getsize(caminho) if os.path.exists(caminho) else None
+        log("gravação encerrada: %s (%s bytes)" % (caminho, gravacao["tamanho_bytes"]))
+    except Exception as erro:  # noqa: BLE001
+        log("ERRO ao encerrar a gravação: %s" % erro)
+
+
+def limpar(world, original, atores, configurou, log, client=None, gravacao=None):
     """Destrói os atores e restaura as configurações; cada passo no seu try.
+
+    A gravação (--gravar) é encerrada primeiro: o replay termina na cena do fim do teste.
 
     SIGINT e SIGTERM ficam ignorados durante a limpeza: um segundo Ctrl+C não
     pode deixar o servidor preso no modo síncrono.
@@ -136,6 +169,8 @@ def limpar(world, original, atores, configurou, log, client=None):
     for s in anteriores:
         signal.signal(s, signal.SIG_IGN)
     try:
+        if gravacao is not None and client is not None:
+            parar_gravacao(client, gravacao, log)
         for ator in reversed(atores):
             try:
                 if getattr(ator, "is_listening", False):
@@ -160,13 +195,14 @@ def limpar(world, original, atores, configurou, log, client=None):
 
 
 def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print, bus=None, ao_passo=None,
-             bus_radar=None):
+             bus_radar=None, buses_painel=None):
     """Uma medição. Devolve o dicionário do relatório.
 
     bus: barramento do veículo; com ele (e sem --sem-ponte), a ponte publica o estado.
     bus_radar: barramento do radar; com ele (e sem --sem-radar), o radar publica os objetos.
     ao_passo(j, ego): chamado logo depois de a ponte e o radar lerem o estado da transmissão j
     (j = 0 antes do 1º passo); fora do tempo medido. Para os testes.
+    buses_painel: {"veiculo", "radar"} só para o --visual (sockets próprios: o que a ECU vê).
     """
     world = client.get_world()
     original = world.get_settings()
@@ -182,6 +218,7 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             "./ncap/down_ncap.sh && UP_NCAP_MAPA=%s ./ncap/up_ncap.sh  (ou --carregar-mapa, "
             "com o risco de queda do load_world)" % (_nome_mapa(world), op.mapa, op.mapa))
     atores, configurou, carregou = [], False, False
+    gravacao = None
     try:
         if _nome_mapa(world) != op.mapa:      # só com --carregar-mapa
             log("carregando o mapa %s (estava %s)..." % (op.mapa, _nome_mapa(world)))
@@ -198,6 +235,14 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             ajustes.no_rendering_mode = True
         configurou = True      # antes do apply: se ele falhar no meio, restaura igual
         world.apply_settings(ajustes)
+        if op.visual:
+            _avisar_sem_janela(op, log)
+        if op.gravar:              # antes do ego: o spawn fica na gravação
+            gravacao = {"arquivo": caminho_gravacao(op.gravar), "mapa": _nome_mapa(world), "passo_s": op.passo}
+            os.makedirs(os.path.dirname(gravacao["arquivo"]), exist_ok=True)
+            client.start_recorder(gravacao["arquivo"])
+            gravacao["frame_inicio"] = world.get_snapshot().frame
+            log("gravando em %s" % gravacao["arquivo"])
 
         ego, indice, wp_ego = criar_ego(world, op, log)
         atores.append(ego)
@@ -250,6 +295,13 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             radar.atualizar()          # idem: 0x201, 0x700 e a 1ª lista de objetos
         if (ponte or radar) and ao_passo:
             ao_passo(0, ego)
+        vis = None
+        if op.visual:              # fora do tempo medido; não muda a simulação
+            buses_painel = buses_painel or getattr(op, "buses_painel", None) or {}
+            painel = visual_mod.Painel(buses_painel.get("veiculo"),
+                                       None if op.sem_radar else buses_painel.get("radar"))
+            vis = visual_mod.Visual(world, ego, painel, carla, log=log)
+            vis.seguir()
 
         n_passos = cenario.teto if cenario else op.passos
         log("medindo %s%d passos de %.0f ms (%s, %s, %s)..." % (
@@ -283,6 +335,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
                 cenario.registrar(i, frame)
                 terminou = cenario.terminou(colisoes)
             lacos.append(relogio() - inicio_laco)
+            if vis:
+                vis.passo(i)
             if ao_passo:
                 ao_passo(i + 1, ego)
             if terminou:
@@ -307,9 +361,29 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             r["criterio_laco"] = estatisticas.avaliar_laco(r)
         else:
             r["veredito"] = ("REPROVADA: colisão (%d eventos)" % r["colisoes"]["n"]) if r["colisoes"]["n"] else "ok"
+        if gravacao is not None:
+            imp = (r.get("ccrs") or {}).get("impacto") or {}
+            t0 = (r.get("ccrs") or {}).get("t0") or {}
+            gravacao.update(frame0=frame0, ego_id=ego.id, alvo_id=cenario.alvo.id if cenario else None,
+                            t0_passo=t0.get("passo"), impacto_passo=imp.get("passo"),
+                            impacto_v_kmh=imp.get("v_impacto_kmh"), veredito=r["veredito"])
+            r["gravacao"] = gravacao       # tamanho_bytes: preenchido no stop_recorder (limpar)
+        if vis:
+            r["criterio_laco"] = {"aplica": False, "motivo": "--visual: renderização ligada (~20 ms/tick)"}
+            r["visual"] = visual_mod.resumo(vis)
+            r["visual"]["ticks_extras_no_fim"] = vis.fim(r["veredito"])
         return r
     finally:
-        limpar(world, original, atores, configurou, log, client=client)
+        limpar(world, original, atores, configurou, log, client=client, gravacao=gravacao)
+
+
+def _avisar_sem_janela(op, log):
+    janela = servidor_local.com_janela(servidor_local.estado(op.host, op.porta, janela_esperada=True))
+    if janela is False:
+        log("AVISO: --visual com o servidor SEM janela (-RenderOffScreen): não haverá nada para ver. "
+            "Para ver: ./ncap/down_ncap.sh && UP_NCAP_JANELA=1 ./ncap/up_ncap.sh")
+    elif janela is None:
+        log("AVISO: --visual: não consegui conferir se o servidor tem janela")
 
 
 def velocidade_kmh(ego):
@@ -347,6 +421,7 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         "cenario": op.cenario,
         "modo": "tempo_real" if op.realtime else "livre",
         "renderizacao": op.renderizacao,
+        "visual": op.visual,
         "passos": op.passos,
         "aquecimento": aq,
         "tick": estatisticas.resumo(tempos[aq:]),
@@ -364,9 +439,7 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         "tempo_real": None,
         "ego": {"blueprint": op.blueprint, "spawn_indice": indice,
                 "velocidade_final_m_s": velocidade, "distancia_m": distancia},
-        "servidor": dict(servidor_local.estado(op.host, op.porta),
-                         versao=_seguro(client.get_server_version),
-                         cliente=_seguro(client.get_client_version)),
+        "servidor": _servidor_no_relatorio(op, client),
         "bus": op.bus,
         "maquina": maquina.estado(),
         "amostras_ms": [round(t * 1000.0, 4) for t in tempos],
@@ -380,6 +453,13 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
             periodo=estatisticas.resumo(rt.periodos[aq:]),
         )
     return r
+
+
+def _servidor_no_relatorio(op, client):
+    """Processo do servidor (avisos), versões e se ele tem janela (esperado só no --visual)."""
+    e = servidor_local.estado(op.host, op.porta, janela_esperada=op.visual)
+    return dict(e, versao=_seguro(client.get_server_version), cliente=_seguro(client.get_client_version),
+                janela=servidor_local.com_janela(e))
 
 
 def _seguro(f):
@@ -417,6 +497,11 @@ def descrever(r):
         linha += " | overruns %d (%d após o aquecimento), atraso máx %.2f ms" % (
             r["tempo_real"]["overruns"], r["tempo_real"]["overruns_apos_aquecimento"],
             r["tempo_real"]["atraso_max_ms"])
+    d1 = r.get("criterio_laco")
+    if isinstance(d1, dict) and d1.get("aplica") is False:
+        linha += " | D1 não se aplica (%s)" % d1["motivo"].split(":")[0]
+    if r.get("gravacao"):
+        linha += " | gravação: %s" % r["gravacao"]["arquivo"]
     uso = (r.get("servidor") or {}).get("uso")
     if uso:
         linha += " | servidor " + servidor_local.descrever_uso(uso)
@@ -462,9 +547,16 @@ def argumentos(argv=None):
                    help="não publica o estado do ego no CAN (mede só o tick, como na Etapa 1)")
     p.add_argument("--sem-radar", action="store_true",
                    help="não emula o radar ARS408 no barramento do radar (Etapa 4)")
-    p.add_argument("--renderizacao", choices=("desligar", "manter"), default="desligar",
+    p.add_argument("--renderizacao", choices=("desligar", "manter"), default=None,
                    help="desligar: no_rendering_mode=True durante a execução (padrão); "
-                        "manter: não mexe no no_rendering_mode do servidor")
+                        "manter: não mexe no no_rendering_mode do servidor (o padrão do --visual)")
+    p.add_argument("--visual", action="store_true",
+                   help="câmera seguindo o ego e texto no mundo (velocidade, DistLong e TTC lidos do "
+                        "CAN); renderização ligada, sem --realtime; a D1 não se aplica. Precisa do "
+                        "servidor com janela (UP_NCAP_JANELA=1 ./ncap/up_ncap.sh)")
+    p.add_argument("--gravar", metavar="ARQ",
+                   help="grava a execução com o recorder do CARLA (caminho absoluto; um nome sem "
+                        "diretório vai para %s/); reproduza com python -m ncap.replay ARQ" % config.GRAVACOES_DIR)
     p.add_argument("--mapa", default=config.MAPA)
     p.add_argument("--carregar-mapa", action="store_true",
                    help="faz load_world se o servidor estiver em outro mapa (padrão: recusa; "
@@ -480,6 +572,15 @@ def argumentos(argv=None):
                    help="índice do ponto de spawn (padrão: o da estrada mais reta)")
     p.add_argument("--json", help="grava o relatório neste arquivo")
     op = p.parse_args(argv)
+    if op.visual:
+        if op.realtime:
+            p.error("--visual não combina com --realtime: com renderização, o tick vai a ~20 ms "
+                    "(a simulação síncrona fica mais lenta que o tempo real, com o mesmo resultado)")
+        if op.renderizacao == "desligar":
+            p.error("--visual precisa da renderização: não combina com --renderizacao desligar")
+        op.renderizacao = "manter"
+    elif op.renderizacao is None:
+        op.renderizacao = "desligar"
     if op.passos <= op.aquecimento:
         p.error("--passos tem que ser maior que --aquecimento (%d)" % op.aquecimento)
     if op.passo <= 0:
@@ -496,6 +597,7 @@ def argumentos(argv=None):
 def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
     op = argumentos(argv)
     signal.signal(signal.SIGTERM, _sigterm_handler)
+    barramentos_painel = None
     # o barramento primeiro: --bus valuecan sai antes de encostar no servidor
     try:
         barramentos = barramento.abrir(op.bus, **({"fabrica": fabrica_bus} if fabrica_bus else {}))
@@ -513,6 +615,9 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
             return RADAR_DBC_AUSENTE
         client = (fabrica_cliente or carla.Client)(op.host, op.porta)
         client.set_timeout(config.TIMEOUT_S)
+        if op.visual:          # sockets próprios do painel (o que a ECU vê no CAN); o executar lê do op
+            barramentos_painel = op.buses_painel = barramento.abrir(
+                op.bus, **({"fabrica": fabrica_bus} if fabrica_bus else {}))
         r = executar(client, op, bus=barramentos.get("veiculo"), bus_radar=barramentos.get("radar"))
     except ServidorSincrono as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
@@ -531,11 +636,16 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
         return ERRO
     finally:
         barramento.fechar(barramentos)
+        barramento.fechar(barramentos_painel)
+    if r.get("gravacao") and os.path.exists(r["gravacao"]["arquivo"]):
+        # o stop_recorder volta antes de o servidor terminar de escrever: o tamanho final, aqui
+        r["gravacao"]["tamanho_bytes"] = os.path.getsize(r["gravacao"]["arquivo"])
     print(descrever(r))
-    if op.json:
-        with open(op.json, "w", encoding="utf-8") as f:
+    arq_json = op.json or (r["gravacao"]["arquivo"] + ".json" if r.get("gravacao") else None)
+    if arq_json:
+        with open(arq_json, "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=1)
-        print("relatório: %s" % op.json)
+        print("relatório: %s" % arq_json)
     if r.get("ccrs"):
         return CODIGO_VEREDITO[r["ccrs"]["veredito"]]
     return COLISAO if r.get("colisoes", {}).get("n") else OK

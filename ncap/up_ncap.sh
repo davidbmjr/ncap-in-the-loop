@@ -8,6 +8,8 @@
 # Não cria vcan1, can-gw nem rede AVTP; não sobe os módulos de teclado/cliente.
 #
 # Uso: ./ncap/up_ncap.sh          (pede a senha do sudo para o vcan)
+#      UP_NCAP_JANELA=1 ./ncap/up_ncap.sh   (servidor COM janela, para o ncap.run --visual
+#      e o ncap.replay; as medições e os etapa-N.sh recusam um servidor com janela)
 # Depois: conda activate n4s_env && python -m ncap.run
 # Descer: ./ncap/down_ncap.sh
 # =============================================================================
@@ -25,6 +27,12 @@ UP_NCAP_TIMEOUT="${UP_NCAP_TIMEOUT:-60}"
 # processo do servidor recebe. Depois de subir, o mapa é conferido (python do n4s_env).
 UP_NCAP_MAPA="${UP_NCAP_MAPA:-Town04}"
 UP_NCAP_HOME="${UP_NCAP_HOME:-${REPO}/.carla_home}"
+# feat/gravacao-replay: UP_NCAP_JANELA=1 sobe o servidor COM janela (sem -RenderOffScreen),
+# continua Low e no mapa do Engine.ini. Tamanho da janela: PROPOSTA (1280x720, a Radeon 680M
+# integrada; o desempenho fica registrado no validacao/visual.md, sem critério).
+UP_NCAP_JANELA="${UP_NCAP_JANELA:-0}"
+UP_NCAP_RES_X="${UP_NCAP_RES_X:-1280}"
+UP_NCAP_RES_Y="${UP_NCAP_RES_Y:-720}"
 CONDA_ENV_NAME="${CONDA_ENV_NAME:-n4s_env}"
 VCAN_VEICULO="vcan0"
 VCAN_RADAR="vcan2"
@@ -39,14 +47,17 @@ Sobe o ambiente das etapas NCAP:
   1. confere que o ambiente completo (1_up_environment.sh) NÃO está no ar;
   2. cria e ativa o ${VCAN_VEICULO} (veículo) e o ${VCAN_RADAR} (radar) [sudo];
   3. sobe o servidor do CARLA já no mapa ${UP_NCAP_MAPA} (Engine.ini gerado em
-     UP_NCAP_HOME, o HOME só do servidor), sem janela e com qualidade Low (se já
-     não estiver rodando), com a saída em logs/carla_server.log;
+     UP_NCAP_HOME, o HOME só do servidor), sem janela (UP_NCAP_JANELA=1: com janela
+     de UP_NCAP_RES_X x UP_NCAP_RES_Y) e com qualidade Low (se já não estiver
+     rodando), com a saída em logs/carla_server.log;
   4. espera a porta ${CARLA_PORT} responder (até UP_NCAP_TIMEOUT=${UP_NCAP_TIMEOUT} s);
   5. confere o mapa do servidor que subiu (python do ${CONDA_ENV_NAME}).
 
 Precisa do ambiente conda ${CONDA_ENV_NAME} ativo.
 Variáveis: CARLA_FOLDER_NAME (padrão carla-0-9-15), CARLA_PORT (2000),
-           UP_NCAP_TIMEOUT (60), UP_NCAP_MAPA (Town04), UP_NCAP_HOME (.carla_home)
+           UP_NCAP_TIMEOUT (60), UP_NCAP_MAPA (Town04), UP_NCAP_HOME (.carla_home),
+           UP_NCAP_JANELA (0; 1 = com janela, só para o --visual e o replay),
+           UP_NCAP_RES_X (1280), UP_NCAP_RES_Y (720)
 FIM
 }
 
@@ -56,6 +67,14 @@ for arg in "$@"; do
         *) echo "Argumento desconhecido: ${arg}"; usage; exit 1 ;;
     esac
 done
+
+case "${UP_NCAP_JANELA}" in
+    1) ARGS_JANELA=(-windowed -ResX="${UP_NCAP_RES_X}" -ResY="${UP_NCAP_RES_Y}")
+       DESC_JANELA="COM janela ${UP_NCAP_RES_X}x${UP_NCAP_RES_Y}" ;;
+    0) ARGS_JANELA=(-RenderOffScreen)
+       DESC_JANELA="sem janela" ;;
+    *) echo "ERRO: UP_NCAP_JANELA='${UP_NCAP_JANELA}' (use 0 ou 1)." >&2; exit 1 ;;
+esac
 
 # 1. nunca junto com o ambiente completo (antes de qualquer sudo)
 if lista=$(conflitos_ambiente_completo); then
@@ -106,10 +125,26 @@ SERVIDOR_PID=""
 ja_rodando=$(pids_carla)
 if [[ -n "${ja_rodando}" ]]; then
     echo "O servidor do CARLA já está rodando (PID ${ja_rodando}): reaproveitado."
+    # modo do servidor reaproveitado (com/sem janela) x o pedido, pelo /proc do binário
+    for pid in ${ja_rodando}; do
+        [[ -r "/proc/${pid}/cmdline" ]] || continue
+        linha=$(tr '\0' ' ' < "/proc/${pid}/cmdline")
+        [[ "${linha}" == *CarlaUE4-Linux-Shipping* ]] || continue
+        if [[ "${linha}" == *" -RenderOffScreen"* && "${UP_NCAP_JANELA}" == 1 ]]; then
+            echo "AVISO: UP_NCAP_JANELA=1, mas o servidor reaproveitado está SEM janela. Para ver: ./ncap/down_ncap.sh && UP_NCAP_JANELA=1 ./ncap/up_ncap.sh"
+        elif [[ "${linha}" != *" -RenderOffScreen"* && "${UP_NCAP_JANELA}" != 1 ]]; then
+            echo "AVISO: o servidor reaproveitado está COM janela: as medições e os etapa-N.sh recusam. Para medir: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
+        fi
+    done
     echo "AVISO: o mapa do servidor reaproveitado não foi conferido aqui (o ncap.run confere e, se for"
     echo "       outro, faz load_world). Para trocar de mapa: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
 else
-    echo "Subindo o servidor do CARLA (${UP_NCAP_MAPA}, sem janela, Low, porta ${CARLA_PORT}; log: logs/carla_server.log)..."
+    echo "Subindo o servidor do CARLA (${UP_NCAP_MAPA}, ${DESC_JANELA}, Low, porta ${CARLA_PORT}; log: logs/carla_server.log)..."
+    # com janela, o servidor é um cliente X/Wayland: o HOME trocado não pode esconder o
+    # ~/.Xauthority (quando o XAUTHORITY não está definido)
+    if [[ "${UP_NCAP_JANELA}" == 1 && -z "${XAUTHORITY:-}" && -f "${HOME}/.Xauthority" ]]; then
+        export XAUTHORITY="${HOME}/.Xauthority"
+    fi
     # O mapa inicial: GameDefaultMap no Engine.ini do HOME do servidor (o Shipping
     # ignora o mapa da linha de comando). Gerado de novo a cada subida.
     INI_DIR="${UP_NCAP_HOME}/.config/Epic/CarlaUE4/Saved/Config/LinuxNoEditor"
@@ -119,7 +154,7 @@ else
     # stdout e stderr no log: nada em segundo plano escreve no terminal.
     # HOME trocado só no processo do servidor (o exec do subshell); nada mais herda.
     ( cd "${REPO}" && HOME="${UP_NCAP_HOME}" exec "./${CARLA_FOLDER_NAME}/CarlaUE4.sh" \
-        -RenderOffScreen -quality-level=Low \
+        "${ARGS_JANELA[@]}" -quality-level=Low \
         -nosound -carla-rpc-port="${CARLA_PORT}" ) > "${LOG_DIR}/carla_server.log" 2>&1 &
     SERVIDOR_PID=$!
     # marca: este servidor foi subido pelo up_ncap (o validacao/etapa-2.sh exige o mapa nele)
@@ -163,5 +198,9 @@ if [[ -n "${SERVIDOR_PID}" ]]; then
 fi
 
 echo "Ambiente NCAP no ar: CARLA em localhost:${CARLA_PORT}, ${VCAN_VEICULO} e ${VCAN_RADAR}."
+if [[ "${UP_NCAP_JANELA}" == 1 ]]; then
+    echo "Servidor COM janela: só para olhar (python -m ncap.run --cenario ccrs --visual, python -m ncap.replay)."
+    echo "  As medições (medir_desempenho, etapa-N.sh) recusam; para elas: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
+fi
 echo "Próximo passo: conda activate n4s_env && python -m ncap.run"
 echo "Para descer:   ./ncap/down_ncap.sh"

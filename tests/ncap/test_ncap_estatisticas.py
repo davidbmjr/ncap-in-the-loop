@@ -118,3 +118,31 @@ def test_criterio_do_laco_reprova_cada_item(kw, item):
 def test_criterio_aceita_picos_raros():
     """4 laços acima do passo em 4980 e um máximo de 15 ms: dentro (picos isolados da Etapa 1)."""
     assert estatisticas.avaliar_laco(execucao(acima=4, maximo=15.0, tempo_real=(4, 5.0)))["ok"]
+
+
+# --- Etapa 6: o laço por parcela e a atribuição dos laços acima do passo ---------------------
+
+def test_parcelas_separa_tick_espera_ponte_radar_e_resto():
+    """3 passos de aquecimento + 4 medidos (passo 10 ms):
+    - o 4º: tick de 9,5 ms + 1 ms de espera -> laço de 11 ms, culpa do TICK (não da ECU);
+    - o 5º: espera de 8 ms + tick de 3 ms -> culpa da ESPERA;
+    - o 6º e o 7º dentro do passo."""
+    ms = 0.001
+    tick = [2 * ms] * 3 + [9.5 * ms, 3 * ms, 2 * ms, 2 * ms]
+    espera = [0.3 * ms] * 3 + [1 * ms, 8 * ms, 0.3 * ms, 0.3 * ms]
+    ponte = [0.3 * ms] * 7
+    radar = [0.1 * ms] * 7
+    resto = [0.05 * ms] * 7
+    lacos = [a + b + c + d + e for a, b, c, d, e in zip(tick, espera, ponte, radar, resto)]
+    p = estatisticas.parcelas({"radar": radar, "ponte": ponte, "espera_ecu": espera}, tick, lacos, 3, 0.010)
+    assert p["laco_acima_do_passo_por_parcela"] == {"tick": 1, "radar": 0, "ponte": 0, "espera_ecu": 1, "resto": 0}
+    s = p["series"]
+    assert s["tick"]["n"] == 4 and s["tick"]["max_ms"] == pytest.approx(9.5)
+    assert s["espera_ecu"]["max_ms"] == pytest.approx(8.0)
+    assert s["resto"]["max_ms"] == pytest.approx(0.05)
+    assert s["ponte"]["media_ms"] == pytest.approx(0.3)
+
+
+def test_parcelas_sem_amostras_depois_do_aquecimento():
+    p = estatisticas.parcelas({"radar": [], "ponte": [], "espera_ecu": []}, [], [], 5, 0.010)
+    assert p["series"]["tick"] is None and sum(p["laco_acima_do_passo_por_parcela"].values()) == 0

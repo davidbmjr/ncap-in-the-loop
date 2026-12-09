@@ -316,3 +316,87 @@ def test_nao_mede_com_visual_nem_gravar(monkeypatch, tmp_path):
         monkeypatch.setattr(medir.run, "argumentos", com(campo, valor))
         with pytest.raises(ValueError, match="não aceita"):
             medir.medir(None, 0.01, 30, str(tmp_path), lambda *a: None)
+
+
+# --- Etapa 6: D1 com a ECU no laço ------------------------------------------------------------
+
+def test_ecu_software_sobe_uma_ecu_nova_por_execucao_e_repassa_o_socket(monkeypatch, tmp_path):
+    eventos = []
+
+    class Filha:
+        def __init__(self, **kw):
+            eventos.append(("nova", kw["log"]))
+
+        def subir(self):
+            eventos.append("subir")
+            return self
+
+        def parar(self):
+            eventos.append("parar")
+
+    def executar(client, op, log, bus, bus_radar=None, bus_ecu=None):
+        eventos.append(("executar", op.ecu, bus_ecu))
+        return {"cenario": op.cenario, "modo": "tempo_real" if op.realtime else "livre", "passo_s": op.passo,
+                "maquina": {}}
+
+    monkeypatch.setattr(medir.run, "executar", executar)
+    monkeypatch.setattr(medir.run, "descrever", lambda r: "")
+    monkeypatch.setattr(medir.estatisticas, "avaliar_laco", lambda r: {"ok": True, "itens": {}})
+    monkeypatch.setattr(medir, "consolidar", lambda rs: {})
+    medir.medir(None, 0.010, 30, str(tmp_path), lambda *a: None, ecu="software", bus_ecu="socket0A0",
+                fabrica_ecu=Filha)
+    execs = [e for e in eventos if isinstance(e, tuple) and e[0] == "executar"]
+    assert execs == [("executar", "software", "socket0A0")] * 4
+    assert eventos.count("subir") == eventos.count("parar") == 4
+    assert len({e[1] for e in eventos if isinstance(e, tuple) and e[0] == "nova"}) == 4   # uma pasta por execução
+
+
+def test_ecu_parada_mesmo_quando_a_execucao_falha(monkeypatch, tmp_path):
+    eventos = []
+
+    class Filha:
+        def __init__(self, **kw):
+            pass
+
+        def subir(self):
+            return self
+
+        def parar(self):
+            eventos.append("parar")
+
+    def executar(*a, **k):
+        raise RuntimeError("servidor caiu")
+
+    monkeypatch.setattr(medir.run, "executar", executar)
+    with pytest.raises(RuntimeError):
+        medir.medir(None, 0.010, 30, str(tmp_path), lambda *a: None, ecu="software", bus_ecu="s", fabrica_ecu=Filha)
+    assert eventos == ["parar"]
+
+
+def test_resumo_mostra_as_parcelas_e_a_espera_da_ecu():
+    m = medicao_laco([1.5, 1.6, 1.7, 1.8])
+    e = {"n": 70, "media_ms": 0.3, "p50_ms": 0.3, "p95_ms": 0.5, "p99_ms": 0.6, "max_ms": 1.5}
+    for r in m["resultados"]:
+        r["parcelas"] = {"series": {n: e for n in ("tick", "radar", "ponte", "espera_ecu", "resto")},
+                         "laco_acima_do_passo_por_parcela": {"tick": 2, "radar": 0, "ponte": 0, "espera_ecu": 1,
+                                                             "resto": 0}}
+        r["ecu"] = {"modo": "software", "respondidos": 5000, "espera": e, "ecos_duplicados": 0, "sem_resposta": None}
+    texto = medir.texto_resumo(relatorio_laco(m))
+    assert "laço por parcela" in texto and "tick:2 espera_ecu:1" in texto
+    assert "espera pelo 0x0A0 (timeout de falha: 30 ms; não é o orçamento)" in texto
+    assert "ECU software: 5000 respostas" in texto
+
+
+def test_falha_da_ecu_tem_prioridade_no_codigo_de_saida():
+    rel = relatorio_laco(medicao_laco([1.5, 1.6, 1.7, 1.8]))
+    rel["falhas_ecu"] = {"parado_livre_10ms": {"sem_resposta": {"mensagem": "ECU sem resposta"}, "ecos_duplicados": 0}}
+    assert medir.codigo_saida(rel) == 13
+    rel["falhas_ecu"] = {"parado_livre_10ms": {"sem_resposta": None, "ecos_duplicados": 2}}
+    assert medir.codigo_saida(rel) == 8
+    assert "0x0A0 a mais" in medir.texto_resumo(rel)
+
+
+def test_ecu_precisa_da_ponte_no_medir():
+    assert medir.argumentos([]).ecu == "nenhuma"
+    with pytest.raises(SystemExit):
+        medir.argumentos(["--ecu", "software", "--sem-ponte"])

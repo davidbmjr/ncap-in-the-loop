@@ -211,6 +211,52 @@ def test_erro_no_laco_ainda_fecha_os_barramentos(sinais_restaurados):
     assert all(b.fechado for b in criados)
 
 
+def test_pai_que_morre_no_meio_para_a_ecu_e_fecha_os_barramentos(sinais_restaurados, monkeypatch, tmp_path):
+    """Etapa 6 (ECU órfã): com --pai-pid, a ECU confere o getppid() a cada volta do laço; se o
+    pai morreu (a ECU foi adotada), ela sai pelo mesmo caminho do SIGTERM e diz o motivo."""
+    pais = iter([4242] * 5 + [1] * 100)      # 1 = adotada pelo init depois do 5º recv
+    monkeypatch.setattr(ecu_mod, "_getppid", lambda: next(pais))
+    monkeypatch.setattr(ecu_mod, "avisar_quando_o_pai_morrer", lambda sinal=None: True)
+    voltas = {"n": 0}
+
+    def conta(bus):
+        voltas["n"] += 1
+        assert voltas["n"] < 50, "a ECU não percebeu o pai morto"
+        return None
+    criados = []
+
+    def fabrica(interface, channel):
+        b = FakeBus(ao_receber=conta if channel == "vcan0" else None)
+        criados.append(b)
+        return b
+    rc = ecu_mod.main(["--pai-pid", "4242", "--json", str(tmp_path / "r.json")], fabrica_bus=fabrica)
+    assert rc == 0 and all(b.fechado for b in criados)
+    import json
+    assert json.loads((tmp_path / "r.json").read_text())["parada"] == "pai morreu (pid 4242)"
+
+
+def test_pai_ja_morto_antes_de_comecar_sai_sem_abrir_o_barramento(sinais_restaurados, monkeypatch):
+    monkeypatch.setattr(ecu_mod, "_getppid", lambda: 1)
+    monkeypatch.setattr(ecu_mod, "avisar_quando_o_pai_morrer", lambda sinal=None: True)
+
+    def fabrica(interface, channel):
+        raise AssertionError("abriu o barramento com o pai morto")
+    assert ecu_mod.main(["--pai-pid", "4242"], fabrica_bus=fabrica) == ecu_mod.OK
+
+
+def test_sem_pai_pid_nao_confere_o_pai(sinais_restaurados, monkeypatch):
+    monkeypatch.setattr(ecu_mod, "_getppid", lambda: 1)
+    monkeypatch.setitem(ecu_mod._parar, "pedido", False)
+    assert ecu_mod.deve_parar(None) is False
+    assert ecu_mod.deve_parar(4242) is True
+
+
+def test_prctl_do_linux_liga():
+    """O prctl de verdade (só no Linux): liga o PDEATHSIG neste processo e desliga de novo."""
+    assert ecu_mod.avisar_quando_o_pai_morrer(signal.SIGTERM) is True
+    assert ecu_mod.avisar_quando_o_pai_morrer(0) is True
+
+
 def test_valuecan_nao_implementado(sinais_restaurados):
     assert ecu_mod.main(["--bus", "valuecan"]) == ecu_mod.BUS_NAO_IMPLEMENTADO
 

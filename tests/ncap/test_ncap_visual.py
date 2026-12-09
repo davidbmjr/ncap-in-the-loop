@@ -15,6 +15,7 @@ import can
 import pytest
 
 from carregar_ncap import carregar
+from lote_falso import LoteFalso
 from test_ncap_ccrs import MundoCCRs, transform_falso  # noqa: F401
 from test_ncap_radar import MundoRadar
 
@@ -116,7 +117,10 @@ class MundoVisual(MundoRadar):
         return super().tick()
 
 
-class ClienteVisual:
+class ClienteVisual(LoteFalso):
+    def veiculos(self):
+        return self.mundo.carros
+
     def __init__(self, mundo):
         self.mundo = mundo
 
@@ -138,9 +142,6 @@ class ClienteVisual:
 
     def stop_recorder(self):
         self.mundo.eventos.append(("stop_recorder", any(c.destruido for c in self.mundo.carros)))
-
-    def apply_batch_sync(self, cmds):
-        return []
 
 
 def rodar(mundo, *extra, **kw):
@@ -346,3 +347,113 @@ def test_main_visual_mostra_o_que_a_ecu_ve_no_can_e_grava_o_json_ao_lado(tmp_pat
             assert ttc == pytest.approx(dist / (vel / 3.6), rel=0.03, abs=0.02)
             ttcs += 1
     assert ttcs > 50, "o TTC não apareceu no texto"
+
+
+# --- a ECU no painel (Etapa 6): o segmento do 0x0A0 só com --ecu -------------------------------
+
+def msg_pedido(db_dut, eco=0, freio=False, estagio=0, decel=0.0):
+    m = db_dut.get_message_by_frame_id(0x0A0)
+    d = {s.name: 0 for s in m.signals}
+    d.update(AEB_Echo=eco, AEB_BrakeRequest=int(freio), AEB_Stage=estagio, AEB_DecelRequest=decel)
+    return can.Message(arbitration_id=0x0A0, data=m.encode(d), is_extended_id=False)
+
+
+def db_dut():
+    import cantools
+    return cantools.database.load_file(config.DBC_DUT, strict=True)
+
+
+def test_sem_ecu_o_painel_ignora_o_0x0a0_e_o_texto_nao_muda():
+    painel = visual.Painel(None, None)
+    painel.buses = [FilaBus([msg_veiculo(painel.db_veiculo, 50.49), msg_pedido(db_dut(), freio=True,
+                                                                              estagio=4, decel=9.8)])]
+    painel.drenar()
+    assert painel.texto() == "ego 50,5 km/h | DistLong — m | TTC — s"
+    assert "aeb" not in painel.leitura() and 0x0A0 not in painel.quadros and painel.db_dut is None
+
+
+def test_com_ecu_o_painel_mostra_o_ultimo_pedido_do_0x0a0():
+    painel = visual.Painel(None, None, ecu=True)
+    assert painel.texto() == "ego — km/h | DistLong — m | TTC — s | AEB —"
+    painel.buses = [FilaBus([msg_veiculo(painel.db_veiculo, 50.49), msg_pedido(painel.db_dut, estagio=1),
+                             msg_pedido(painel.db_dut, freio=True, estagio=3, decel=4.0)])]
+    painel.drenar()
+    assert painel.texto() == "ego 50,5 km/h | DistLong — m | TTC — s | AEB estágio 3, 4,0 m/s2, FREIO"
+    assert painel.leitura()["aeb"] == {"estagio": 3, "decel_m_s2": pytest.approx(4.0), "freio": True}
+    assert painel.quadros[0x0A0] == 2
+    painel.buses = [FilaBus([msg_pedido(painel.db_dut, estagio=1)])]
+    painel.drenar()
+    assert painel.texto().endswith("| AEB estágio 1, 0,0 m/s2")
+
+
+def test_filtro_do_0x0a0_so_com_ecu():
+    bv = FilaBus()
+    visual.Painel(bv, None, ecu=True)
+    assert [f["can_id"] for f in bv.filtros] == [0x110, 0x0A0]
+
+
+class RedeComEcu(Rede):
+    """Rede falsa com uma ECU que ecoa cada 0x110 e pede freio a partir do `freio_em`-ésimo."""
+
+    def __init__(self, db_dut, freio_em):
+        super().__init__()
+        rede = self
+
+        class Ouvido(list):
+            def append(self, msg):
+                if msg.arbitration_id != 0x110:
+                    return
+                rede.n_0x110 += 1
+                eco = msg.data[1] & 0x0F
+                freio = rede.n_0x110 > freio_em
+                resposta = msg_pedido(db_dut, eco=eco, freio=freio, estagio=4 if freio else 0,
+                                      decel=9.8 if freio else 0.0)
+                for s in rede.sockets:
+                    if s is not ecu and s.channel == "vcan0":
+                        s.fila.append(resposta)
+        ecu = SimpleNamespace(channel="vcan0", fila=Ouvido())
+        self.n_0x110 = 0
+        self.sockets.append(ecu)
+
+
+def test_visual_e_gravar_com_a_ecu_mostram_o_0x0a0_e_o_replay_refaz_o_mesmo_texto(tmp_path, monkeypatch):
+    """Pelo main, --visual --gravar --ecu externa (ECU falsa na rede): o painel desenha o pedido
+    do 0x0A0, o JSON guarda a série e o replay refaz, passo a passo, o mesmo texto desenhado."""
+    radar_db()
+    replay = carregar("replay", "REPLAY_PATH")
+    monkeypatch.setattr(replay, "visual_mod", visual)   # o mesmo Painel dos dois lados (VISUAL_PATH)
+    rede, m = RedeComEcu(db_dut(), freio_em=600), MundoVisual()
+    arq = str(tmp_path / "g.log")
+    rc = run.main(["--cenario", "ccrs", "--velocidade", "50", "--visual", "--gravar", arq, "--ecu", "externa"],
+                  fabrica_cliente=lambda *a: ClienteVisual(m), fabrica_bus=rede.fabrica)
+    r = json.load(open(arq + ".json", encoding="utf-8"))
+    assert rc in (run.OK, run.CCRS_REPROVADO), rc
+    assert r["ecu"]["freio"]["primeiro_pedido_passo"] == 600 and r["ecu"]["freio"]["atraso_passos"] == 0
+    assert r["visual"]["quadros_lidos"]["0xa0"] > 600
+    desenhados = [t for t, _ in m.desenhos[:-1]]
+    assert any(t.endswith("| AEB estágio 0, 0,0 m/s2") for t in desenhados)
+    assert any(t.endswith("| AEB estágio 4, 9,8 m/s2, FREIO") for t in desenhados)
+    textos, info = replay.textos_do_painel(r)
+    assert info["ecu"] and not info["avisos"]
+    refeitos = [textos[i] for i in range(0, len(textos), config.VISUAL_TEXTO_PASSOS)]
+    # no passo 0, o estado de antes do laço não está no JSON (a velocidade fica "—"; limite documentado)
+    assert refeitos[0] == desenhados[0].replace("ego 50,5 km/h", "ego — km/h")
+    assert refeitos[1:len(desenhados)] == desenhados[1:]
+
+
+def test_captura_do_teste_com_o_carla_fecha_a_transmissao_no_quadro_certo():
+    """O textos_do_can do test_ncap_visual_carla (painel x CAN) com a ordem do passo da Etapa 6:
+    lista do radar, 0x110 e o 0x0A0 que o ecoa; a lista do passo j+1 chega antes do 0x110 de j+1."""
+    db = radar_db()
+    from test_ncap_visual_carla import textos_do_can
+    dut = db_dut()
+    p = visual.Painel(None, None)
+    seq = (msgs_radar(db, [(40.0, 0.0, -10.0)]) + [msg_veiculo(p.db_veiculo, 36.0), msg_pedido(dut, estagio=1)]
+           + [msg_veiculo(p.db_veiculo, 36.0), msg_pedido(dut, freio=True, estagio=4, decel=9.8)]
+           + msgs_radar(db, [(30.0, 0.0, -10.0)]) + [msg_veiculo(p.db_veiculo, 36.0), msg_pedido(dut, estagio=4)])
+    textos, v, dist = textos_do_can(seq, p.db_veiculo, db, ecu=True)
+    assert textos == ["ego 36,0 km/h | DistLong 40,0 m | TTC 4,00 s | AEB estágio 1, 0,0 m/s2",
+                      "ego 36,0 km/h | DistLong 40,0 m | TTC 4,00 s | AEB estágio 4, 9,8 m/s2, FREIO",
+                      "ego 36,0 km/h | DistLong 30,0 m | TTC 3,00 s | AEB estágio 4, 0,0 m/s2"]
+    sem_ecu = [q for q in seq if q.arbitration_id != 0x0A0]
+    assert textos_do_can(sem_ecu, p.db_veiculo, db)[0] == [t.rsplit(" | AEB", 1)[0] for t in textos]

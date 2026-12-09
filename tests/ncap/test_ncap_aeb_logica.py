@@ -272,7 +272,10 @@ def test_mesma_sequencia_mesma_saida():
 
 
 # --- 5. malha fechada cinemática (ajuste 1 da aprovação) ------------------------------------
-A_MAX = 8.0          # PROPOSTA (plano da Etapa 5): desaceleração máxima suposta; a Etapa 6 mede a do CARLA
+# A pior desaceleração do pedal 1 medida no CARLA na faixa crível (Etapa 6: 7,45-7,47 m/s² a
+# 80 km/h; a Etapa 5 supunha 8,0). O parcial é exatamente o pedido (AEB_DECEL_PARCIAL, 4 m/s²),
+# sem o piso de ~4,7 m/s² do acelerador zero do CARLA: o veredito não depende do freio a mais.
+A_MAX = config.DECEL_MAX_CARLA_PIOR
 LATENCIA_PASSOS = 10  # 0,1 s entre o pedido e o atuador
 SUBIDA_S = 0.2        # 0 -> A_MAX em 0,2 s
 
@@ -285,6 +288,7 @@ def malha_fechada(v_kmh):
     estado, hist, a, meas = L.estado_inicial(), [], 0.0, 0
     freou = soltou = False
     d_min = d
+    pedidos = set()
     for j in range(20000):
         lst = None
         if agenda(j, PASSO, config.RADAR_CICLO_OBJETOS_MS):
@@ -297,11 +301,13 @@ def malha_fechada(v_kmh):
             soltou = True
         hist.append(s.decel if s.freio else 0.0)
         pedido = min(A_MAX, hist[-LATENCIA_PASSOS - 1] if len(hist) > LATENCIA_PASSOS else 0.0)
+        pedidos.add(pedido)
         a = min(pedido, a + A_MAX / SUBIDA_S * PASSO) if pedido > a else pedido
         v = max(0.0, v - a * PASSO)
         d -= v * PASSO
         d_min = min(d_min, d)
         if v == 0.0 or d <= 0:
+            malha_fechada.pedidos = pedidos
             return d_min, j, soltou, freou, v
     raise AssertionError("não terminou")
 
@@ -312,3 +318,12 @@ def test_malha_fechada_para_sem_contato_e_sem_soltar_antes_de_v_zero(v_kmh):
     assert freou
     assert not soltou, "o pedido de freio caiu antes de v = 0"
     assert v_fim == 0.0 and d_min > 0, "contato a %d km/h (d mínima %.2f m)" % (v_kmh, d_min)
+
+
+def test_malha_fechada_usa_o_parcial_pedido_e_o_maximo_medido():
+    """O atuador da malha cinemática dá exatamente o parcial pedido (4 m/s²) e satura no máximo
+    medido no CARLA (7,45 m/s²): nada do freio a mais do CARLA entra no argumento."""
+    assert A_MAX == config.DECEL_MAX_CARLA_PIOR == 7.45
+    malha_fechada(80)
+    assert malha_fechada.pedidos == {0.0, config.AEB_DECEL_PARCIAL, A_MAX}
+    assert config.AEB_DECEL_PARCIAL == 4.0 and config.AEB_DECEL_TOTAL > A_MAX

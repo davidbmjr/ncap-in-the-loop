@@ -38,6 +38,8 @@ import signal
 import sys
 import time
 
+import can
+
 import carla
 
 from ncap import config
@@ -124,7 +126,10 @@ def textos_do_painel(r, db_veiculo=None, db_radar=None):
         velocidade = ccrs.serie.v_kmh[i-1] (o atraso de 1 passo que a ECU vê); no passo 0, o
         estado de antes do laço não está no JSON e a velocidade fica "—";
       - lista do radar: o item do radar.historico com esse j; entre dois ciclos, o Painel
-        continua com a última lista, como no CAN.
+        continua com a última lista, como no CAN;
+      - só com a ECU no laço (r["ecu"], Etapa 6): o 0x0A0 que respondeu a transmissão i,
+        refeito da ecu.serie (estagio, decel, freio_pedido) com o dut.dbc. O replay não roda a
+        ECU. Sem r["ecu"], o texto é o de antes (sem o segmento "AEB").
     Limite: a série e o histórico estão arredondados em 4 casas antes da quantização (um valor
     na fronteira de um LSB pode sair 1 LSB diferente; o teste com o CARLA mede).
 
@@ -135,7 +140,12 @@ def textos_do_painel(r, db_veiculo=None, db_radar=None):
     passo_s = g.get("passo_s") or r.get("passo_s") or config.PASSO_S
     serie = ((r.get("ccrs") or {}).get("serie") or {}).get("v_kmh")
     historico = (r.get("radar") or {}).get("historico")
+    serie_ecu = (r.get("ecu") or {}).get("serie")
     info = {"velocidade": bool(serie), "radar": False, "avisos": []}
+    if r.get("ecu") is not None:
+        info["ecu"] = bool(serie_ecu and serie_ecu.get("eco"))
+        if not info["ecu"]:
+            info["avisos"].append("sem ecu.serie no JSON: o pedido da ECU aparece como —")
     if not serie:
         info["avisos"].append("sem ccrs.serie no JSON: a velocidade aparece como —")
     if historico is None:
@@ -150,7 +160,9 @@ def textos_do_painel(r, db_veiculo=None, db_radar=None):
     db_veiculo = db_veiculo or ponte_mod.carregar_dbc()
     ponte = ponte_mod.Ponte(None, passo_s, db=db_veiculo)
     radar = radar_mod.Radar(None, passo_s, db=db_radar) if info["radar"] else None
-    painel = visual_mod.Painel(None, None, db_veiculo=db_veiculo, db_radar=db_radar)
+    com_ecu = r.get("ecu") is not None
+    painel = visual_mod.Painel(None, None, db_veiculo=db_veiculo, db_radar=db_radar, ecu=com_ecu)
+    pedidos = quadros_0x0a0(serie_ecu, painel.db_dut) if info.get("ecu") else []
     listas = {h["j"]: h for h in historico} if info["radar"] else {}
     n = len(serie) if serie else int(r.get("passos") or 0)
     textos = []
@@ -165,8 +177,24 @@ def textos_do_painel(r, db_veiculo=None, db_radar=None):
             quadros = radar.quadros_objetos([dict(o) for o in h["objetos"]])
             for msg in quadros:
                 painel.processar(msg)
+        if i < len(pedidos):          # no timeout, a série da ECU acaba antes
+            painel.processar(pedidos[i])
         textos.append(painel.texto())
     return textos, info
+
+
+def quadros_0x0a0(serie_ecu, db_dut):
+    """Os 0x0A0 aceitos em cada passo, codificados de novo pelo dut.dbc (a decel da série já é
+    o valor decodificado do CAN, em 3 casas: múltiplo do LSB de 0,001 m/s2)."""
+    m = db_dut.get_message_by_frame_id(visual_mod.ID_PEDIDO_AEB)
+    quadros = []
+    for k, eco in enumerate(serie_ecu["eco"]):
+        dados = m.encode({"AEB_Request_CRC": 0, "AEB_Request_Counter": 0, "AEB_Echo": eco,
+                          "AEB_BrakeRequest": serie_ecu["freio_pedido"][k], "AEB_WarningRequest": 0,
+                          "AEB_Stage": serie_ecu["estagio"][k], "AEB_DecelRequest": serie_ecu["decel"][k]},
+                         strict=True)
+        quadros.append(can.Message(arbitration_id=m.frame_id, data=dados, is_extended_id=False))
+    return quadros
 
 
 def sobras(world):

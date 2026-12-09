@@ -5,8 +5,10 @@
 # 1. Recusa se o ambiente completo estiver no ar (use ./2_down_environment.sh).
 # 2. Manda SIGINT (= Ctrl+C) ao ncap/run.py e espera até 10 s: o finally dele
 #    destrói o ego e devolve o servidor ao modo assíncrono.
-# 3. Encerra o servidor do CARLA (até 10 s; depois kill -9).
-# 4. Apaga o vcan2 e o vcan0 e descarrega o módulo vcan [sudo].
+# 3. Manda SIGINT à ECU de AEB em software (ncap.dut.aeb_ecu) que ainda estiver
+#    rodando (até 5 s; depois SIGTERM): uma ECU solta responderia 0x0A0 no vcan0.
+# 4. Encerra o servidor do CARLA (até 10 s; depois kill -9).
+# 5. Apaga o vcan2 e o vcan0 e descarrega o módulo vcan [sudo].
 # =============================================================================
 set -u
 
@@ -16,7 +18,7 @@ source "${SCRIPT_DIR}/lib_ambiente.sh"
 
 for arg in "$@"; do
     case "${arg}" in
-        -h|--help) sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Argumento desconhecido: ${arg}"; exit 1 ;;
     esac
 done
@@ -48,6 +50,17 @@ if [[ -n "${RUN_PIDS}" ]]; then
     fi
 else
     echo "ncap/run.py não está rodando."
+fi
+
+ECU_PIDS=$(pids_aeb_ecu)
+if [[ -n "${ECU_PIDS}" ]]; then
+    echo "Interrompendo a ECU de AEB (ncap.dut.aeb_ecu, PID ${ECU_PIDS}) com SIGINT..."
+    kill -INT ${ECU_PIDS} 2>/dev/null
+    if ! espera_sair "${ECU_PIDS}" 25; then
+        echo "AVISO: a ECU de AEB não saiu em 5 s; enviando SIGTERM." >&2
+        kill -TERM ${ECU_PIDS} 2>/dev/null
+        espera_sair "${ECU_PIDS}" 25
+    fi
 fi
 
 CARLA_PIDS=$(pids_carla)

@@ -69,3 +69,10 @@ pids_carla() {
 pids_ncap_run() {
     pgrep_python "ncap(/run\.py|\.run)( |$)"
 }
+
+# pids_aeb_ecu: PIDs da ECU de AEB em software (python -m ncap.dut.aeb_ecu ou ncap/dut/aeb_ecu.py).
+# A filha do run.py já sai com ele (finally, PR_SET_PDEATHSIG); aqui é para uma ECU solta
+# (rodada à mão, ou órfã) que continuaria respondendo 0x0A0 no vcan0 (Etapa 6).
+pids_aeb_ecu() {
+    pgrep_python "ncap(/dut/aeb_ecu\.py|\.dut\.aeb_ecu)( |$)"
+}

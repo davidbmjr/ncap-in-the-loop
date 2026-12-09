@@ -226,6 +226,67 @@ AEB_MEDIANA_ACEL = 5          # PROPOSTA: amostras válidas do LongAccel na medi
 AEB_STATUS_A_CADA = 10        # PROPOSTA: um 0x0A1 a cada 10 quadros 0x110 (100 ms, o ciclo do DBC)
 EVIDENCIAS_ETAPA_5 = "validacao/evidencias/etapa-5"
 
+# --- Malha fechada (Etapa 6): a ECU no laço do run.py ------------------------------------
+# Dois conceitos SEPARADOS (plano da Etapa 6, item 3):
+#  - timeout de falha da ECU (abaixo): só detecta uma ECU morta ou travada no modo do veredito
+#    (passo travado). Ali o relógio não muda o resultado, então a margem é grande;
+#  - orçamento de tempo real: é a distribuição da espera pelo 0x0A0 medida no laço, separada do
+#    tick e da ponte (relatório do run.py e D1 do medir_desempenho). Não é este valor.
+# PROPOSTA: 3 ciclos do 0x110 (30 ms), como os "3 ciclos" propostos para os testes INT; ~10x o
+# pior máximo da latência da ECU medido na Etapa 5 (3,2 ms; p99 0,64-0,99 ms). A espera vem
+# ANTES do tick: os picos do world.tick() (9,24 ms) não somam a ela.
+ECU_TIMEOUT_S = 0.030
+ECU_PRONTA_TIMEOUT_S = 15.0   # PROPOSTA: a ECU filha tem que dizer "ECU pronta" neste tempo (carrega os DBCs)
+# PROPOSTA: antes de começar, nenhum 0x0A0 pode aparecer no barramento por 100 ms (10 ciclos do
+# 0x110): uma ECU esquecida de outra execução responderia junto e contaminaria o teste.
+ECU_SILENCIO_S = 0.100
+# PROPOSTA: no fim, o dreno espera 50 ms (5 ciclos) por um 0x0A0 a mais (duplicado atrasado)
+ECU_DRENO_FINAL_S = 0.050
+ECU_SAIDA_DIR = "logs/ecu"    # log, resumo e stderr da ECU filha (--ecu software); logs/ fica fora do git
+# Conversão do pedido de desaceleração (0x0A0) em pedal de freio: pontos (pedal, m/s²) da
+# frenagem do ego no CARLA a 50 km/h (python -m ncap.medir_frenagem), na faixa crível (de 0,8 v0
+# até FRENAGEM_FAIXA_FIM_KMH, pela distância; o MFDD do R13-H inclui o artefato abaixo de
+# ~20 km/h). A do pedal 1 é a DECEL_MAX_CARLA.
+# PROPOSTA, medida em 2026-12-09 (servidor novo, na tomada; validacao/evidencias/etapa-6/frenagem/).
+# Limite do CARLA: com o acelerador em 0, o ego já desacelera ~4,7 m/s² (pedal 0,01: 4,66): um
+# pedido abaixo disso não é alcançável (o parcial de 4,0 m/s² sai a 5,34, +33 %: otimista).
+FREIO_DECEL_TABELA = ((0.0, 0.0), (0.05, 5.476), (0.1, 5.713), (0.15, 5.935), (0.25, 6.371), (0.5, 7.629),
+                      (0.75, 7.941), (1.0, 9.061))
+DECEL_MAX_CARLA = FREIO_DECEL_TABELA[-1][1]   # PROPOSTA: a do pedal 1 a 50 km/h (9,06 m/s², medida)
+# PROPOSTA: a pior desaceleração do pedal 1 na faixa crível (a 80 km/h: 7,47 e 7,45 m/s² em duas
+# matrizes de 2026-12-09); é a da malha fechada cinemática da Etapa 5 (tests/ncap/test_ncap_aeb_logica.py)
+DECEL_MAX_CARLA_PIOR = 7.45
+DECEL_MAX_MINIMA = 6.0        # PROPOSTA: abaixo disto, os TTCs da Etapa 5 têm que ser revistos (para e mostra)
+# Cenário de frenagem (python -m ncap.run --cenario frenagem; matriz: python -m ncap.medir_frenagem)
+FRENAGEM_SEGURAR_S = 1.0      # PROPOSTA: s na velocidade antes de frear
+FRENAGEM_PARADO_KMH = 0.5     # PROPOSTA: parado (fim da frenagem), como o AEB_V_PARADO_KMH
+FRENAGEM_TETO_S = 60.0        # PROPOSTA: teto de tempo simulado do cenário
+# PROPOSTA: só para a reta exigida (antes de medir): decel >= max(1,0; 4,0 x pedal) m/s²
+FRENAGEM_DECEL_ESTIMADA_MIN = 1.0
+FRENAGEM_DECEL_ESTIMADA_POR_PEDAL = 4.0   # PROPOSTA: ver acima
+# PROPOSTA: (km/h, pedal) da matriz; a 50 km/h a curva do pedal (com os pedais baixos, onde
+# fica o pedido parcial da ECU), e o pedal 1 a 20 e a 80 km/h
+FRENAGEM_MATRIZ = ((50.0, 0.05), (50.0, 0.10), (50.0, 0.15), (50.0, 0.25), (50.0, 0.5), (50.0, 0.75),
+                   (50.0, 1.0), (20.0, 1.0), (80.0, 1.0))
+# PROPOSTA: faixa crível da desaceleração, de 0,8 v0 (o vb do R13-H) até 25 km/h, pela distância.
+# Abaixo de ~20 km/h o veículo do CARLA 0.9.15 freia a 20-26 m/s² (artefato da física; medido
+# em 2026-12-09): o MFDD (até 0,1 v0) inclui essa cauda e fica só como informação.
+FRENAGEM_FAIXA_FIM_KMH = 25.0
+FRENAGEM_TOL_REL = 0.10       # PROPOSTA: teste -m carla: decel do pedal 1 a 50 km/h (faixa) = DECEL_MAX_CARLA ± 10 %
+# PROPOSTA: conferência da tabela em uso: pedir FRENAGEM_CONFERENCIA_DECEL a 50 km/h (pedal pela
+# tabela) e medir a desaceleração na faixa crível; tem que ficar a ± 15 % do pedido. É um pedido
+# que a tabela alcança (entre os pedais 0,25 e 0,5); o AEB_DECEL_PARCIAL (4,0) fica abaixo do piso
+# do acelerador zero e é medido só como informação (o otimismo fica visível no relatório)
+FRENAGEM_CONFERENCIA_DECEL = 7.0
+FRENAGEM_CONFERENCIA_KMH = 50.0    # PROPOSTA: km/h da conferência (a da tabela)
+FRENAGEM_CONFERENCIA_TOL_REL = 0.15   # PROPOSTA: ± 15 %
+# PROPOSTA: robustez do "aprovado" ao artefato: abaixo de ARTEFATO_FRENAGEM_KMH, um carro real
+# precisaria de v²/(2 x DECEL_CARRO_REAL) para parar; a diferença para o que o CARLA percorreu
+# é a distância extra que a parada teria que sobrar
+ARTEFATO_FRENAGEM_KMH = 20.0
+DECEL_CARRO_REAL = 8.0        # PROPOSTA: m/s², carro real freando abaixo de 20 km/h
+EVIDENCIAS_ETAPA_6 = "validacao/evidencias/etapa-6"
+
 # --- Validação visual (feat/gravacao-replay; fora do ROADMAP) ------------------------
 # --gravar ARQ: um nome sem diretório vai para esta pasta (fora do git, como todas as
 # evidências: a gravação é binária e se refaz rodando o run.py de novo). O caminho passado

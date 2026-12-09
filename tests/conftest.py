@@ -10,6 +10,7 @@ testes são pulados e o resto usa o stub.
 """
 import re
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -70,4 +71,8 @@ def _instalar_stub():
     _carla_stub.VehicleLightState.Special1     = 0x200
     _carla_stub.VehicleLightState.Special2     = 0x400
     _carla_stub.VehicleLightState.All          = 0x7FF
+    # Etapa 6: o controle do ego vai por client.apply_batch_sync; o comando guarda o id e o
+    # controle para os clientes falsos repassarem ao ator (tests/ncap/lote_falso.py)
+    _carla_stub.command.ApplyVehicleControl = lambda actor_id, controle: SimpleNamespace(
+        tipo="ApplyVehicleControl", actor_id=actor_id, controle=controle)
     sys.modules["carla"] = _carla_stub

@@ -8,9 +8,11 @@ O projeto é um fork do [**Yes, CARLA CAN**](https://github.com/luigiluz/yes-car
 
 **Estado: Etapas 0 a 7 validadas** (marcos 1, 2 e 3). Com a ECU de AEB na malha, o CCRs evitou a colisão em **12 de 12** velocidades válidas da matriz do protocolo, e duas execuções independentes da matriz deram resultado **idêntico bit a bit**.
 
-<!-- TODO: captura da janela do CARLA no Demo 1 (com a ECU, perto da parada) -->
 <p align="center">
-  <img src="images/ncap-demo-ccrs-ecu.png" alt="CCRs a 50 km/h com a ECU de AEB: o carro para antes do alvo, com o painel mostrando o que a ECU vê no CAN" width="80%">
+  <img src="images/ncap-demo-ccrs-sem-ecu.png" alt="CCRs a 50 km/h sem a ECU: o carro de teste bate no alvo parado a 50,5 km/h (REPROVADO)" width="49%">
+  <img src="images/ncap-demo-ccrs-ecu.png" alt="CCRs a 50 km/h com a ECU de AEB: o carro para a 9,2 m do alvo (APROVADO), com o painel mostrando o que a ECU vê no CAN" width="49%">
+  <br>
+  <em>sem a ECU: bate a 50,5 km/h</em> &nbsp;|&nbsp; <em>com a ECU: para a 9,2 m do alvo</em>
 </p>
 
 ---
@@ -108,7 +110,6 @@ Matriz do CCRs, 100 % de sobreposição, velocidades do §8.2.2.1 do protocolo:
 - **Duas execuções independentes, 30 de 30 casos idênticos bit a bit.**
 - De 70 a 80 km/h, o carro de teste deriva mais que os 0,05 m de tolerância lateral, porque anda com o volante fixo. A bancada **se recusa a dar um veredito** nesses casos (veja [Limites conhecidos](#limites-conhecidos)).
 
-<!-- TODO: captura do matriz.html (cartões + tabela) -->
 <p align="center">
   <img src="images/ncap-matriz-relatorio.png" alt="Relatório HTML da matriz do CCRs: sem a ECU × com a ECU" width="80%">
 </p>

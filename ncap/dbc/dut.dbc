@@ -1,0 +1,56 @@
+VERSION "ncap-dut 1.0"
+
+NS_ :
+    NS_DESC_
+    CM_
+    BA_DEF_
+    BA_
+    VAL_
+    BA_DEF_DEF_
+    SIG_GROUP_
+
+BS_:
+
+BU_: DUT VEICULO
+
+BO_ 160 AEB_Request: 8 DUT
+ SG_ AEB_Request_CRC : 0|8@1+ (1,0) [0|255] "" VEICULO
+ SG_ AEB_Request_Counter : 8|4@1+ (1,0) [0|14] "" VEICULO
+ SG_ AEB_Echo : 12|4@1+ (1,0) [0|14] "" VEICULO
+ SG_ AEB_BrakeRequest : 16|1@1+ (1,0) [0|1] "" VEICULO
+ SG_ AEB_WarningRequest : 17|1@1+ (1,0) [0|1] "" VEICULO
+ SG_ AEB_Stage : 18|3@1+ (1,0) [0|4] "" VEICULO
+ SG_ AEB_DecelRequest : 24|16@1+ (0.001,0) [0|20] "m/s2" VEICULO
+
+BO_ 161 AEB_Status: 8 DUT
+ SG_ AEB_Status_CRC : 0|8@1+ (1,0) [0|255] "" VEICULO
+ SG_ AEB_Status_Counter : 8|4@1+ (1,0) [0|14] "" VEICULO
+ SG_ AEB_State : 12|4@1+ (1,0) [0|2] "" VEICULO
+ SG_ AEB_TargetID : 16|8@1+ (1,0) [0|255] "" VEICULO
+ SG_ AEB_TTC : 24|16@1+ (0.001,0) [0|65.535] "s" VEICULO
+ SG_ AEB_TargetDist : 40|12@1+ (0.1,0) [0|409.5] "m" VEICULO
+ SG_ AEB_FlagTargetHeld : 52|1@1+ (1,0) [0|1] "" VEICULO
+ SG_ AEB_FlagAccelDiscarded : 53|1@1+ (1,0) [0|1] "" VEICULO
+ SG_ AEB_FlagMeasJump : 54|1@1+ (1,0) [0|1] "" VEICULO
+ SG_ AEB_FlagListIncomplete : 55|1@1+ (1,0) [0|1] "" VEICULO
+ SG_ AEB_EgoAccelFilt : 56|8@1- (0.1,0) [-12.8|12.7] "m/s2" VEICULO
+
+CM_ "ncap-in-the-loop, Etapa 5: saidas da ECU de AEB em software (ncap/dut/aeb_ecu.py) no vcan0. Mesmas convencoes do veiculo.dbc: Intel, DLC 8; byte 0 = CRC reservado (0 ate a etapa E2E); bits 8-11 = contador 0..14 (perfil P01 do AUTOSAR E2E, 15 reservado), +1 a cada transmissao DESTA mensagem. Fatores, larguras e faixas: PROPOSTA.";
+CM_ BO_ 160 "Pedido de frenagem. Um por 0x110 recebido, mesmo sem pedido (passo travado, D2: a bancada so avanca a simulacao depois dele, Etapa 6).";
+CM_ SG_ 160 AEB_Echo "Contador do 0x110 (VehicleSpeed_Counter) que este quadro responde. O AEB_Request_Counter e o contador E2E proprio.";
+CM_ SG_ 160 AEB_Stage "0 inativo, 1 alerta, 2 frenagem parcial, 3 frenagem total, 4 segurando (ego parado).";
+CM_ SG_ 160 AEB_DecelRequest "Desaceleracao pedida (positiva = frear). A bancada converte em pedal: min(1, pedido / desaceleracao maxima medida no CARLA), Etapa 6.";
+CM_ BO_ 161 "Estado da ECU, a cada 10 quadros 0x110 recebidos (contados, sem relogio).";
+CM_ SG_ 161 AEB_State "0 espera, 1 ativo (frenagem ou alerta), 2 degradado (sem lista do radar).";
+CM_ SG_ 161 AEB_TargetID "Obj_ID do alvo seguido; 255 = nenhum.";
+CM_ SG_ 161 AEB_TTC "TTC do alvo seguido, extrapolado entre as listas; 65.535 = sem alvo ou sem aproximacao.";
+CM_ SG_ 161 AEB_FlagTargetHeld "O alvo saiu da lista e e mantido por extrapolacao.";
+CM_ SG_ 161 AEB_FlagAccelDiscarded "Alguma amostra do LongAccel (0x121) saturada foi descartada desde o ultimo 0x0A1.";
+CM_ SG_ 161 AEB_EgoAccelFilt "Mediana das ultimas amostras validas do LongAccel (0x121). So diagnostico: a decisao nao usa a aceleracao.";
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
+
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+
+BA_ "GenMsgCycleTime" BO_ 160 10;
+BA_ "GenMsgCycleTime" BO_ 161 100;

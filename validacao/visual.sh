@@ -160,7 +160,7 @@ mutante ncap/run.py "${WORK}/run_caminho_relativo.py" \
 negativo_pytest "caminho da gravação absoluto (mutante: relativo, iria para o .carla_home/)" run_caminho_relativo \
     "test_caminho_da_gravacao_e_sempre_absoluto" "${T_VISUAL}" RUN_PATH="${WORK}/run_caminho_relativo.py"
 
-echo; echo "== 3. python -m ncap.replay: follow do ego, T0/impacto, mapa (código 12), servidor limpo no fim"
+echo; echo "== 3. python -m ncap.replay: follow do ego, T0/impacto, mapa (código 12), servidor limpo no fim, painel (texto do --visual refeito do JSON)"
 esperar "replay (cliente e mundo falsos)" pytest_com "${T_REPLAY}" replay
 mutante ncap/replay.py "${WORK}/replay_keep.py" \
     "            client.stop_replayer(False)      # keep_actors=False" "            client.stop_replayer(True)      # keep_actors=False"
@@ -181,6 +181,31 @@ mutante ncap/replay.py "${WORK}/replay_sem_mapa.py" \
     "    if mapa != atual:" "    if False:"
 negativo_pytest "mapa da gravação diferente recusa com 12 (mutante: não confere; faria load_world)" replay_sem_mapa \
     "test_mapa_diferente_recusa_com_12_sem_replay_file" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_sem_mapa.py"
+# painel do replay (feat/replay-painel): o texto do --visual refeito do JSON, como o CAN mostrou
+mutante ncap/replay.py "${WORK}/replay_painel_sem_atraso.py" \
+    '            quadros = ponte.codificar({"VehicleSpeed": serie[i - 1]}, {visual_mod.ID_VELOCIDADE})' \
+    '            quadros = ponte.codificar({"VehicleSpeed": serie[i]}, {visual_mod.ID_VELOCIDADE})'
+negativo_pytest "painel: velocidade com o atraso de 1 passo do CAN (mutante: serie[i])" replay_painel_sem_atraso \
+    "test_painel_velocidade_com_atraso_de_1_passo" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_sem_atraso.py"
+mutante ncap/replay.py "${WORK}/replay_painel_sem_segurar.py" \
+    "        h = listas.get(i)
+" "        h = listas.get(i)
+        painel.objetos = painel.objetos if h is not None else []
+"
+negativo_pytest "painel: o radar segura a última lista entre os ciclos (mutante: só no j exato)" replay_painel_sem_segurar \
+    "test_painel_radar_segura_a_ultima_lista_entre_os_ciclos test_painel_quantiza_como_o_can test_painel_sem_dados_ou_sem_radar_dbc" \
+    "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_sem_segurar.py"
+mutante ncap/replay.py "${WORK}/replay_painel_sem_quantizar.py" \
+    '            quadros = radar.quadros_objetos([dict(o) for o in h["objetos"]])' \
+    '            quadros = []
+            painel.objetos = [(o["x"], o["y"], o["vx"]) for o in h["objetos"]]'
+negativo_pytest "painel: DistLong e VrelLong quantizadas pelos quadros (mutante: a verdade do histórico)" replay_painel_sem_quantizar \
+    "test_painel_quantiza_como_o_can" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_sem_quantizar.py"
+mutante ncap/replay.py "${WORK}/replay_painel_vida_sem_fator.py" \
+    '    vida = 1.5 * config.VISUAL_TEXTO_PASSOS * g["passo_s"] / op.fator' \
+    '    vida = 1.5 * config.VISUAL_TEXTO_PASSOS * g["passo_s"]'
+negativo_pytest "painel: life_time de relógio dividido pelo --fator (mutante: sem o fator)" replay_painel_vida_sem_fator \
+    "test_replay_desenha_o_painel_amarelo_a_cada_bloco" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_vida_sem_fator.py"
 
 echo; echo "== 4. ncap.run --visual, servidor com janela (servidor.py, medir_desempenho)"
 mutante ncap/run.py "${WORK}/run_visual_desliga.py" \

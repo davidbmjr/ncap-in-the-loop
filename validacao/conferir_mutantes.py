@@ -13,7 +13,7 @@ Nunca pula em silêncio: toda linha com a palavra "mutante" (fora a definição 
 tem que cair numa chamada analisada; a que não cair, ou que o bash não conseguir avaliar,
 é listada e o script sai com 1.
 
-Uso:  python validacao/conferir_mutantes.py [validacao/etapa-1.sh ...]   (padrão: etapa-1..7)
+Uso:  python validacao/conferir_mutantes.py [validacao/etapa-1.sh ...]   (padrão: etapa-1..7 e demos)
 Saída: 0 tudo certo; 1 trecho ausente/repetido ou chamada não analisada.
 """
 import os
@@ -23,7 +23,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = "/WORK_MUTANTES"
-PADRAO = ["validacao/etapa-%d.sh" % n for n in (1, 2, 3, 4, 5, 6, 7)]
+PADRAO = ["validacao/etapa-%d.sh" % n for n in (1, 2, 3, 4, 5, 6, 7)] + ["validacao/demos.sh"]
 # funções auxiliares que um wrapper pode chamar: viram no-op
 STUBS = "\n".join("%s() { :; }" % f for f in (
     "negativo_pytest", "negativo", "esperar", "pytest_com", "falha", "ok", "pulado", "so_falha"))

@@ -50,9 +50,13 @@ class Ator:
 class Mundo:
     def __init__(self, sincrono=False, mapa="Carla/Maps/Town04", sobras=(), interromper_no_tick=None):
         self.sincrono, self.mapa, self.atores = sincrono, mapa, list(sobras)
-        self.elapsed, self.ticks, self.desenhos = 0.0, 0, []
+        self.elapsed, self.ticks, self.desenhos, self.desenhos_k = 0.0, 0, [], []
         self.interromper_no_tick = interromper_no_tick
-        self.debug = SimpleNamespace(draw_string=lambda loc, texto, **k: self.desenhos.append(texto))
+        self.debug = SimpleNamespace(draw_string=self._desenhar)
+
+    def _desenhar(self, loc, texto, **k):
+        self.desenhos.append(texto)
+        self.desenhos_k.append((texto, k))
 
     def get_settings(self):
         return SimpleNamespace(synchronous_mode=self.sincrono)
@@ -314,3 +318,51 @@ def test_painel_sem_dados_ou_sem_radar_dbc(monkeypatch):
     textos, info = replay.textos_do_painel(_relatorio(v_kmh=[5.0, 5.0], historico=hist))
     assert not info["radar"] and textos[1] == "ego 5,0 km/h | DistLong — m | TTC — s"
     assert any("radar.dbc" in a for a in info["avisos"])
+
+
+def _gravacao_com_painel(tmp_path, n=1284):
+    """JSON com a gravação, a série do CCRs (v = passo/10 km/h) e o radar a cada 7 passos."""
+    arq = tmp_path / "painel.log"
+    arq.write_bytes(b"gravacao")
+    hist = [{"meas": k, "j": j, "objetos": [_obj(150.0 - j * 0.1, -14.0)]} for k, j in enumerate(range(0, n, 7))]
+    r = {"gravacao": dict(GRAVACAO, arquivo=str(arq)), "ccrs": {"serie": {"v_kmh": [i / 10.0 for i in range(n)]}},
+         "radar": {"historico": hist}, "passos": n}
+    (tmp_path / "painel.log.json").write_text(json.dumps(r), encoding="utf-8")
+    return str(arq), r
+
+
+@pytest.mark.parametrize("fator", [1.0, 2.0, 0.5])
+def test_replay_desenha_o_painel_amarelo_a_cada_bloco(tmp_path, fator):
+    """Um texto por bloco de VISUAL_TEXTO_PASSOS do tempo da gravação, o do 1º passo do bloco
+    (o --visual desenha no i % 10 == 0), em amarelo, com life_time de 1,5 bloco / fator."""
+    _sem_radar_dbc()
+    arq, r = _gravacao_com_painel(tmp_path)
+    esperados, _ = replay.textos_do_painel(r)
+    m = Mundo()
+    res = replay.reproduzir(Cliente(m), opcoes(arq, "--fator", str(fator)), log=lambda *a: None)
+    amarelos = [(t, k) for t, k in m.desenhos_k if k["color"] == (255, 255, 0)]
+    k_bloco = replay.config.VISUAL_TEXTO_PASSOS
+    assert amarelos and res["painel"]["textos_desenhados"] == len(amarelos)
+    assert res["painel"]["radar"] and res["painel"]["velocidade"] and res["painel"]["textos"] == 1284
+    for texto, k in amarelos:
+        assert texto in esperados[::k_bloco]
+        assert k["life_time"] == pytest.approx(1.5 * k_bloco * GRAVACAO["passo_s"] / fator)
+        assert k["draw_shadow"] is True
+    textos = [t for t, _ in amarelos]
+    assert len(set(textos)) == len(textos)                                 # um por bloco
+    assert [esperados[::k_bloco].index(t) for t in textos] == sorted(esperados[::k_bloco].index(t) for t in textos)
+    if fator >= 1.0:          # 0,05 s de servidor x fator >= 0,05 s: os passos andam de 5 em 5 ou mais
+        assert len(amarelos) >= 1284 // k_bloco // (2 if fator > 1 else 1) - 1
+    else:                     # câmera lenta: nenhum bloco pulado
+        assert textos == esperados[::k_bloco]
+    # as marcas vermelhas continuam
+    assert [t for t, k in m.desenhos_k if k["color"] == (255, 64, 64)] == [
+        "T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    assert res["fim"]["sobras"] == []
+
+
+def test_replay_sem_dados_do_painel_nao_desenha_texto_amarelo(gravacao):
+    m = Mundo()
+    res = replay.reproduzir(Cliente(m), opcoes(gravacao), log=lambda *a: None)
+    assert res["painel"]["textos_desenhados"] == 0 and len(res["painel"]["avisos"]) == 2
+    assert not any(k["color"] == (255, 255, 0) for _, k in m.desenhos_k)

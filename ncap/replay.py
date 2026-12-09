@@ -14,6 +14,10 @@ na gravação, o frame em que ela começou e os passos do T0 e do impacto.
      velocidade (set_replayer_time_factor) e --a-partir t0 começa 1 s antes do T0;
   4. acompanha o tempo do replay pelos ticks do servidor e marca o T0 e o impacto (terminal e
      texto no mundo, sobre o ego do replay) e mede o FPS do servidor (informação);
+     a cada VISUAL_TEXTO_PASSOS, desenha sobre o ego o texto amarelo do --visual (velocidade,
+     DistLong e TTC), refeito do JSON pelo textos_do_painel (feat/replay-painel): os desenhos
+     do --visual não ficam na gravação. Um tick do servidor cobre 1 ou 2 passos: o texto pode
+     sair até ~1 passo deslocado (o mesmo limite das marcas);
   5. no finally (também no Ctrl+C e no SIGTERM, com os sinais ignorados): stop_replayer(False)
      e confere, como os etapa-N.sh, que o servidor está assíncrono e sem vehicle.*/sensor.*.
      Medido no 0.9.15: quando o replay chega ao fim sozinho, o stop_replayer(False) NÃO remove
@@ -186,6 +190,18 @@ def _marcar(world, texto, log):
     return True
 
 
+def _escrever_painel(world, cache, texto, vida_s):
+    """O texto do painel sobre o ego do replay, em amarelo, como o --visual (Visual._escrever)."""
+    if cache.get("hero") is None:
+        cache["hero"] = _hero(world)
+        if cache["hero"] is None:
+            return False
+    loc = cache["hero"].get_transform().location
+    world.debug.draw_string(carla.Location(x=loc.x, y=loc.y, z=loc.z + config.VISUAL_TEXTO_ALTURA_M),
+                            texto, draw_shadow=True, color=carla.Color(255, 255, 0), life_time=vida_s)
+    return True
+
+
 def _ids(world):
     return {a.id for a in world.get_actors()
             if a.type_id.startswith("vehicle.") or a.type_id.startswith("sensor.")}
@@ -261,6 +277,15 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
         log("  marca em %.2f s do replay: %s" % (t, texto))
     resultado = {"arquivo": op.arq, "mapa": mapa, "duracao_s": duracao, "inicio_s": inicio, "fator": op.fator,
                  "marcas": [{"t_s": t, "texto": x, "vista": False, "no_mundo": False} for t, x in pendentes]}
+    # painel (o texto amarelo do --visual): a cada VISUAL_TEXTO_PASSOS do tempo da gravação, o
+    # texto daquele passo; o life_time é de relógio, então vale 1,5 bloco dividido pelo fator
+    textos, info_painel = textos_do_painel(r)
+    for aviso in info_painel["avisos"]:
+        log("  aviso (painel): %s" % aviso)
+    resultado["painel"] = dict(info_painel, textos=len(textos), textos_desenhados=0)
+    desloc = g["frame0"] - g["frame_inicio"] - 1          # o inverso do tempo_do_passo
+    vida = 1.5 * config.VISUAL_TEXTO_PASSOS * g["passo_s"] / op.fator
+    bloco_desenhado, cache = None, {}
     try:
         client.set_replayer_time_factor(op.fator)
         resposta = client.replay_file(op.arq, inicio, 0.0, g["ego_id"])
@@ -273,6 +298,11 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
             snap = world.wait_for_tick(config.TIMEOUT_S)
             ticks += 1
             t = inicio + (snap.timestamp.elapsed_seconds - e0) * op.fator
+            p = int(round(t / g["passo_s"])) - desloc
+            if 0 <= p < len(textos) and p // config.VISUAL_TEXTO_PASSOS != bloco_desenhado:
+                bloco_desenhado = p // config.VISUAL_TEXTO_PASSOS
+                if _escrever_painel(world, cache, textos[bloco_desenhado * config.VISUAL_TEXTO_PASSOS], vida):
+                    resultado["painel"]["textos_desenhados"] += 1
             for m in resultado["marcas"]:
                 if not m["vista"] and t >= m["t_s"]:
                     m["vista"] = True
@@ -280,8 +310,8 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
         segundos = relogio() - w0
         resultado["fps_servidor"] = ticks / segundos if segundos > 0 else None
         resultado["ticks"] = ticks
-        log("fim do replay: %d ticks do servidor em %.1f s (%.1f FPS)" % (
-            ticks, segundos, resultado["fps_servidor"] or 0.0))
+        log("fim do replay: %d ticks do servidor em %.1f s (%.1f FPS); textos do painel desenhados: %d" % (
+            ticks, segundos, resultado["fps_servidor"] or 0.0, resultado["painel"]["textos_desenhados"]))
     finally:
         resultado["fim"] = encerrar(client, world, log, antes)
     return resultado

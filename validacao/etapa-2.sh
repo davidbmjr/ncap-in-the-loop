@@ -117,70 +117,70 @@ rc=$?; tail -1 "${EVID}/pytest.txt"
 esperar "pytest tests/ passa" test ${rc} -eq 0
 
 echo; echo "== 1. ncap/dbc/veiculo.dbc: 7 IDs, ciclos, DLC 8, CRC no byte 0, contador 0..14, layout"
-esperar "layout do DBC e ida e volta no cantools" pytest_com tests/test_ncap_veiculo_dbc.py dbc
+esperar "layout do DBC e ida e volta no cantools" pytest_com tests/ncap/test_ncap_veiculo_dbc.py dbc
 mutante ncap/dbc/veiculo.dbc "${WORK}/veiculo_fator.dbc" \
     ' SG_ VehicleSpeed : 16|16@1- (0.01,0)' ' SG_ VehicleSpeed : 16|16@1- (0.1,0)'
 negativo_pytest "fator do VehicleSpeed (mutante: 0,1 km/h)" dbc_fator test_layout_dos_sinais \
-    tests/test_ncap_veiculo_dbc.py VEICULO_DBC_PATH="${WORK}/veiculo_fator.dbc"
+    tests/ncap/test_ncap_veiculo_dbc.py VEICULO_DBC_PATH="${WORK}/veiculo_fator.dbc"
 mutante ncap/dbc/veiculo.dbc "${WORK}/veiculo_contador15.dbc" \
     ' SG_ VehicleSpeed_Counter : 8|4@1+ (1,0) [0|14]' ' SG_ VehicleSpeed_Counter : 8|4@1+ (1,0) [0|15]'
 negativo_pytest "contador de 0 a 14 (mutante: [0|15])" dbc_contador \
     test_crc_no_byte_0_e_contador_de_0_a_14_nos_bits_8_a_11 \
-    tests/test_ncap_veiculo_dbc.py VEICULO_DBC_PATH="${WORK}/veiculo_contador15.dbc"
+    tests/ncap/test_ncap_veiculo_dbc.py VEICULO_DBC_PATH="${WORK}/veiculo_contador15.dbc"
 mutante ncap/dbc/veiculo.dbc "${WORK}/veiculo_150_10ms.dbc" \
     'BA_ "GenMsgCycleTime" BO_ 336 100;' 'BA_ "GenMsgCycleTime" BO_ 336 10;'
 negativo_pytest "ciclo do 0x150 (mutante: 10 ms)" dbc_ciclo test_os_sete_ids_com_nome_ciclo_e_dlc_8 \
-    tests/test_ncap_veiculo_dbc.py VEICULO_DBC_PATH="${WORK}/veiculo_150_10ms.dbc"
+    tests/ncap/test_ncap_veiculo_dbc.py VEICULO_DBC_PATH="${WORK}/veiculo_150_10ms.dbc"
 
 echo; echo "== 2. ncap/ponte.py: sinais ISO, rodas (rad/s, bitola em m), agenda, contador, saturação"
 esperar "ponte (conversões, agenda, contador, ida e volta, saturação, erros de envio)" \
-    pytest_com tests/test_ncap_ponte.py ponte
+    pytest_com tests/ncap/test_ncap_ponte.py ponte
 mutante ncap/ponte.py "${WORK}/ponte_contador_congelado.py" \
     "            self.contadores[fid] = (c + 1) % (config.CONTADOR_MAX + 1)" "            self.contadores[fid] = c"
 negativo_pytest "contador +1 por transmissão (mutante: congelado)" ponte_contador \
-    test_contador_de_0_a_14_por_mensagem tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_contador_congelado.py"
+    test_contador_de_0_a_14_por_mensagem tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_contador_congelado.py"
 mutante ncap/ponte.py "${WORK}/ponte_contador_15.py" \
     "            self.contadores[fid] = (c + 1) % (config.CONTADOR_MAX + 1)" "            self.contadores[fid] = (c + 1) % 16"
 # (o 15 nem codifica: o DBC declara [0|14] e o cantools estrito recusa)
 negativo_pytest "contador volta a 0 depois do 14 (mutante: chega a 15)" ponte_contador15 \
-    "test_contador_de_0_a_14_por_mensagem test_luzes_so_sao_lidas_a_cada_periodo_de_leitura test_luzes_repetem_o_ultimo_valor_e_mudanca_aparece_na_leitura_seguinte" tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_contador_15.py"
+    "test_contador_de_0_a_14_por_mensagem test_luzes_so_sao_lidas_a_cada_periodo_de_leitura test_luzes_repetem_o_ultimo_valor_e_mudanca_aparece_na_leitura_seguinte" tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_contador_15.py"
 mutante ncap/ponte.py "${WORK}/ponte_guinada.py" "    return -angular.z" "    return angular.z"
 negativo_pytest "guinada ISO (mutante: sem a inversão)" ponte_guinada \
     "test_guinada_iso_positiva_para_a_esquerda test_ego_virando_a_roda_de_fora_e_mais_rapida test_estado_do_ego_vira_quadros_iso" \
-    tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_guinada.py"
+    tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_guinada.py"
 mutante ncap/ponte.py "${WORK}/ponte_lateral.py" \
     "    return produto(aceleracao, frente), -produto(aceleracao, direita)" \
     "    return produto(aceleracao, frente), produto(aceleracao, direita)"
 negativo_pytest "aceleração lateral ISO (mutante: sem a inversão)" ponte_lateral \
     "test_aceleracoes_iso_lateral_positiva_para_a_esquerda test_estado_do_ego_vira_quadros_iso" \
-    tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_lateral.py"
+    tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_lateral.py"
 mutante ncap/ponte.py "${WORK}/ponte_rodas_graus.py" \
     "    meia = math.radians(guinada_graus_s) * bitola_m / 2.0" "    meia = guinada_graus_s * bitola_m / 2.0"
 negativo_pytest "rodas com ω em rad/s (mutante: °/s direto)" ponte_rodas_graus \
     "test_rodas_com_guinada_em_rad_s test_ego_virando_a_roda_de_fora_e_mais_rapida" \
-    tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_rodas_graus.py"
+    tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_rodas_graus.py"
 mutante ncap/ponte.py "${WORK}/ponte_bitola_cm.py" "    return cm / 100.0" "    return cm"
 negativo_pytest "bitola em m (mutante: fica em cm)" ponte_bitola_cm \
     "test_bitola_em_metros_a_partir_de_cm test_ego_virando_a_roda_de_fora_e_mais_rapida" \
-    tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_bitola_cm.py"
+    tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_bitola_cm.py"
 mutante ncap/ponte.py "${WORK}/ponte_agenda_todo_passo.py" \
     "    return j == 0 or (j * passo_us) // ciclo_us != ((j - 1) * passo_us) // ciclo_us" "    return True"
 negativo_pytest "0x150 a cada 100 ms (mutante: a cada passo)" ponte_agenda \
     "test_agenda_10_e_100_ms_com_passo_de_10_ms test_agenda_72_ms_media_exata_em_1000_passos test_contador_de_0_a_14_por_mensagem test_luzes_so_sao_lidas_a_cada_periodo_de_leitura test_luzes_repetem_o_ultimo_valor_e_mudanca_aparece_na_leitura_seguinte" \
-    tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_agenda_todo_passo.py"
+    tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_agenda_todo_passo.py"
 mutante ncap/ponte.py "${WORK}/ponte_agenda_round.py" \
     "    return j == 0 or (j * passo_us) // ciclo_us != ((j - 1) * passo_us) // ciclo_us" \
     "    return j % max(1, round(ciclo_us / passo_us)) == 0"
 negativo_pytest "agenda por floor(k·passo/ciclo) (mutante: n = round(ciclo/passo))" ponte_agenda_round \
-    test_agenda_72_ms_media_exata_em_1000_passos tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_agenda_round.py"
+    test_agenda_72_ms_media_exata_em_1000_passos tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_agenda_round.py"
 mutante ncap/ponte.py "${WORK}/ponte_sem_saturar.py" \
     "                v, saturou = saturar(estado[s.name], s.minimum, s.maximum)" \
     "                v, saturou = estado[s.name], False"
 negativo_pytest "saturação na faixa do DBC (mutante: sem saturar)" ponte_saturar \
-    test_fora_da_faixa_satura_e_conta tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_sem_saturar.py"
+    test_fora_da_faixa_satura_e_conta tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_sem_saturar.py"
 
 echo; echo "== 3. ncap/run.py: ordem do laço (envio -> tick -> leitura), laço medido, --sem-ponte"
-esperar "run.executar/main com a ponte (e os testes da Etapa 1)" pytest_com tests/test_ncap_run.py run
+esperar "run.executar/main com a ponte (e os testes da Etapa 1)" pytest_com tests/ncap/test_ncap_run.py run
 mutante ncap/run.py "${WORK}/run_envio_depois.py" \
     "            if ponte:
                 ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
@@ -197,82 +197,82 @@ mutante ncap/run.py "${WORK}/run_envio_depois.py" \
 "
 negativo_pytest "envio ANTES do tick (mutante: envia depois)" run_envio_depois \
     "test_ponte_envia_antes_do_tick_o_estado_do_tick_anterior test_laco_acima_do_passo_conta_o_trabalho_da_ponte" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_envio_depois.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_envio_depois.py"
 mutante ncap/run.py "${WORK}/run_laco_e_tick.py" \
     '        "laco_acima_do_passo": sum(1 for t in lacos[aq:] if t > op.passo),' \
     '        "laco_acima_do_passo": sum(1 for t in tempos[aq:] if t > op.passo),'
 negativo_pytest "'> passo' do laço inteiro (mutante: só o tick)" run_laco_tick \
     test_laco_acima_do_passo_conta_o_trabalho_da_ponte \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_laco_e_tick.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_laco_e_tick.py"
 mutante ncap/run.py "${WORK}/run_sem_ponte_padrao.py" \
     '        r = executar(client, op, bus=barramentos.get("veiculo"), bus_radar=barramentos.get("radar"))' \
     '        r = executar(client, op, bus_radar=barramentos.get("radar"))'
 negativo_pytest "ponte ligada por padrão no vcan0 (mutante: main sem o barramento)" run_sem_ponte \
-    test_main_publica_no_vcan0_por_padrao tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_ponte_padrao.py"
+    test_main_publica_no_vcan0_por_padrao tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_sem_ponte_padrao.py"
 # revisão da Etapa 2: colisão reprova, reta suficiente, limite de velocidade no "andando"
 mutante ncap/run.py "${WORK}/run_ignora_colisao.py" \
     '        sensor.listen(lambda e: colisoes.append((e.frame, e.other_actor.id, e.other_actor.type_id)))' \
     '        sensor.listen(lambda e: None)'
 negativo_pytest "colisão reprova a execução (mutante: ignora a colisão)" run_ignora_colisao \
     "test_colisao_reprova_a_execucao test_main_colisao_sai_com_6_e_grava_o_json" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_ignora_colisao.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_ignora_colisao.py"
 mutante ncap/run.py "${WORK}/run_sem_reta.py" \
     '    if desvio > config.RETA_DESVIO_MAX_GRAUS:' '    if False:'
 negativo_pytest "reta suficiente para o andando inteiro (mutante: não confere)" run_sem_reta \
     "test_reta_insuficiente_recusa_antes_de_criar_o_ego test_reta_insuficiente_vale_tambem_com_spawn_explicito test_main_reta_insuficiente_sai_com_5" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_reta.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_sem_reta.py"
 mutante ncap/run.py "${WORK}/run_sem_limite.py" \
     '            if pi is not None:         # piloto PI' '            if False:         # piloto PI'
 negativo_pytest "limite de velocidade no andando (mutante: acelerador constante)" run_sem_limite \
-    test_andando_limita_a_velocidade tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_limite.py"
+    test_andando_limita_a_velocidade tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_sem_limite.py"
 mutante ncap/medir_desempenho.py "${WORK}/medir_ignora_colisao.py" \
     '    return run.COLISAO if rel.get("colisoes") else run.OK' '    return run.OK'
 negativo_pytest "medir_desempenho: colisão reprova (mutante: código 0 com colisão)" medir_ignora_colisao \
-    test_colisao_aparece_no_resumo_e_reprova tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_ignora_colisao.py"
-esperar "piloto PI (limite de velocidade do andando; Etapa 3)" pytest_com tests/test_ncap_piloto.py piloto
+    test_colisao_aparece_no_resumo_e_reprova tests/ncap/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_ignora_colisao.py"
+esperar "piloto PI (limite de velocidade do andando; Etapa 3)" pytest_com tests/ncap/test_ncap_piloto.py piloto
 chk_help() { "${PY}" -m ncap.run --help > "${EVID}/run_help.txt" 2>&1 && grep -q -- "--sem-ponte" "${EVID}/run_help.txt" \
     && grep -q -- "--bus {vcan,valuecan}" "${EVID}/run_help.txt"; }
 esperar "--help lista --sem-ponte e --bus" chk_help
 
 echo; echo "== 4. ncap/periodos.py: candump -ta separado por ID, períodos e contadores (tolerância D3)"
 esperar "periodos (captura boa, quadro perdido, jitter de 2 ms, contador congelado, poucos quadros)" \
-    pytest_com tests/test_ncap_periodos.py periodos
+    pytest_com tests/ncap/test_ncap_periodos.py periodos
 mutante ncap/periodos.py "${WORK}/periodos_sem_contador.py" \
     '        "contador": r["saltos_contador"] == 0,' '        "contador": True,'
 negativo_pytest "contador sem salto (mutante: não confere)" periodos_contador \
     "test_quadro_perdido_reprova test_contador_congelado_reprova test_cli_codigos_de_saida" \
-    tests/test_ncap_periodos.py PERIODOS_PATH="${WORK}/periodos_sem_contador.py"
+    tests/ncap/test_ncap_periodos.py PERIODOS_PATH="${WORK}/periodos_sem_contador.py"
 mutante ncap/periodos.py "${WORK}/periodos_como_td.py" \
     "        quadros.setdefault(int(ident, 16), []).append(" "        quadros.setdefault(0x110, []).append("
 negativo_pytest "separa por ID (mutante: intervalo até o quadro anterior de qualquer ID, como o -td)" \
     periodos_td "test_captura_boa_passa test_separa_por_id_e_nao_pelo_quadro_anterior test_quadro_perdido_reprova test_jitter_de_2_ms_reprova test_contador_congelado_reprova test_periodo_medio_fora_reprova test_atraso_isolado_de_um_passo_passa_e_dois_ciclos_reprova test_poucos_quadros_reprova test_cli_codigos_de_saida" \
-    tests/test_ncap_periodos.py PERIODOS_PATH="${WORK}/periodos_como_td.py"
+    tests/ncap/test_ncap_periodos.py PERIODOS_PATH="${WORK}/periodos_como_td.py"
 mutante ncap/periodos.py "${WORK}/periodos_max_3.py" \
     '        "maximo": r["max_ms"] < ciclo * tol["max_em_ciclos"],' '        "maximo": True,'
 negativo_pytest "máximo < 2 ciclos (mutante: não confere)" periodos_max \
     "test_atraso_isolado_de_um_passo_passa_e_dois_ciclos_reprova test_quadro_perdido_reprova" \
-    tests/test_ncap_periodos.py PERIODOS_PATH="${WORK}/periodos_max_3.py"
+    tests/ncap/test_ncap_periodos.py PERIODOS_PATH="${WORK}/periodos_max_3.py"
 
 echo; echo "== 5. critério do laço (D1): p99, > passo, máximo, overruns e atraso no tempo real"
-esperar "estatisticas.avaliar_laco" pytest_com tests/test_ncap_estatisticas.py estatisticas
-esperar "medir_desempenho: tabela do laço, custo da ponte, critério por execução" pytest_com tests/test_ncap_medir.py medir
+esperar "estatisticas.avaliar_laco" pytest_com tests/ncap/test_ncap_estatisticas.py estatisticas
+esperar "medir_desempenho: tabela do laço, custo da ponte, critério por execução" pytest_com tests/ncap/test_ncap_medir.py medir
 mutante ncap/estatisticas.py "${WORK}/estat_so_p99.py" \
     '    return {"itens": itens, "ok": all(i["ok"] for i in itens.values())}' \
     '    return {"itens": itens, "ok": itens["p99"]["ok"]}'
 negativo_pytest "o critério olha também os picos (mutante: só o p99)" estat_so_p99 \
     "test_criterio_do_laco_reprova_cada_item" \
-    tests/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_so_p99.py"
+    tests/ncap/test_ncap_estatisticas.py ESTAT_PATH="${WORK}/estat_so_p99.py"
 mutante ncap/medir_desempenho.py "${WORK}/medir_so_p99.py" \
     '    return {"execucoes": por_execucao, "ok": all(a["ok"] for a in por_execucao.values())}' \
     '    return {"execucoes": por_execucao, "ok": all(a["itens"]["p99"]["ok"] for a in por_execucao.values())}'
 negativo_pytest "o medir_desempenho reprova o laço pelos picos (mutante: só o p99)" medir_so_p99 \
     "test_laco_com_pico_acima_de_2_passos_nao_cabe test_laco_reprova_mesmo_com_p99_baixo_se_os_picos_passam_do_passo test_laco_overruns_no_tempo_real_reprovam test_laco_que_nao_cabe_tem_prioridade_no_codigo_de_saida" \
-    tests/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_so_p99.py"
+    tests/ncap/test_ncap_medir.py MEDIR_PATH="${WORK}/medir_so_p99.py"
 mutante ncap/config.py "${WORK}/config_sem_proposta_laco.py" \
     "# PROPOSTA (plano da Etapa 2, D1): p99 < 7 ms" "# (plano da Etapa 2, D1): p99 < 7 ms"
 negativo_pytest "CRITERIO_LACO marcado como PROPOSTA (mutante: sem a marca)" config_laco \
     test_escolhas_nossas_estao_marcadas_como_proposta \
-    tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta_laco.py"
+    tests/ncap/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta_laco.py"
 
 echo; echo "== 6. up_ncap.sh sobe o servidor já no Town04 (Engine.ini no HOME do servidor; sandbox com stubs)"
 STUBS="${WORK}/bin"; mkdir -p "${STUBS}"
@@ -425,8 +425,13 @@ c = carla.Client("localhost", 2000); c.set_timeout(10)
 w = c.get_world(); s = w.get_settings()
 print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode, w.get_map().name.split("/")[-1])' 2>/dev/null
 }
+# feat/gravacao-replay: um servidor COM janela (UP_NCAP_JANELA=1) não vale para validar
+# (o tick passa a medir a renderização): a seção do CARLA falha com a instrução e não roda.
+servidor_com_janela() { [[ "$("${PY}" -c 'from ncap import servidor as s; print(s.com_janela(s.estado()))' 2>/dev/null)" == True ]]; }
 if [[ "${SEM_CARLA:-0}" == 1 ]]; then
     pulado "SEM_CARLA=1: a seção do CARLA não rodou (não vale como validação)"
+elif servidor_com_janela; then
+    falha "servidor do CARLA COM janela (sem -RenderOffScreen): as validações exigem o servidor sem janela; a seção do CARLA não rodou. Suba sem janela: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
 elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
     pgrep -af CarlaUE4-Linux-Shipping | grep -v pgrep > "${EVID}/servidor.txt"
     echo "servidor: $(cat "${EVID}/servidor.txt")"

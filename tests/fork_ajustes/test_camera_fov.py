@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 CAMMGR_PATH = pathlib.Path(os.environ.get("CAMMGR_PATH", REPO / "gui" / "camera_manager.py"))
 
 

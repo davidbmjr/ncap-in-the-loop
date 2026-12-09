@@ -11,7 +11,7 @@ from ncap import config
 
 barramento = carregar("barramento", "BARRAMENTO_PATH")
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 # outra versão do config.py, só para a leitura do fonte (negativos do validacao/etapa-1.sh)
 CONFIG_FONTE = pathlib.Path(os.environ.get("CONFIG_PATH", REPO / "ncap" / "config.py"))
 
@@ -31,7 +31,10 @@ PROPOSTAS = ("TIMEOUT_S", "PASSO_S", "PASSOS_MEDICAO", "AQUECIMENTO_PASSOS", "RE
              "RADAR_PARADO_M_S", "RADAR_INTERFACE_VERSION", "RADAR_SORT_INDEX", "RADAR_VERSAO_EXTENDED_RANGE",
              "RADAR_VERSAO_COUNTRY_CODE", "TOL_RADAR",
              # fix/light-state
-             "PERIODO_LEITURA_LUZES_MS")
+             "PERIODO_LEITURA_LUZES_MS",
+             # feat/gravacao-replay
+             "VISUAL_TEXTO_PASSOS", "VISUAL_SEGURAR_S", "VISUAL_CAMERA", "VISUAL_TEXTO_ALTURA_M",
+             "VISUAL_VREL_MIN_M_S", "REPLAY_ANTES_DO_T0_S")
 # Etapa 4: constantes do radar que vêm do PDF (citam a seção ou a tabela na mesma linha)
 DO_PDF_RADAR = ("RADAR_CICLO_OBJETOS_FAIXA_MS", "RADAR_CICLO_ESTADO_MS", "RADAR_MAX_OBJETOS",
                 "RADAR_MEAS_COUNTER_MODULO", "RADAR_ALCANCE_M", "RADAR_VERSAO")

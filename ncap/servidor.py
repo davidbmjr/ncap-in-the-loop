@@ -10,6 +10,11 @@ binário (CarlaUE4-Linux-Shipping). Só as linhas do binário contam.
 Etapa 3: o desempenho do servidor cai com o tempo de uso (57 min no ar e o
 etapa-2.sh inteiro: p99 do laço de 1,9 para ~8 ms). O estado traz também há
 quanto tempo o binário está no ar e a CPU dele (ps -o etimes,pcpu,cputimes).
+
+feat/gravacao-replay: o servidor pode subir COM janela (UP_NCAP_JANELA=1 no up_ncap) para o
+--visual e o replay. Nesse caso a falta do -RenderOffScreen é esperada (janela_esperada=True:
+vira informação, não aviso); as medições (medir_desempenho, etapa-N.sh) continuam exigindo o
+servidor sem janela e usam com_janela() para recusar.
 """
 import os
 import subprocess
@@ -57,7 +62,7 @@ def _valor(args, opcao):
     return valores[-1] if valores else None
 
 
-def avisos(linhas, porta=PORTA_PADRAO):
+def avisos(linhas, porta=PORTA_PADRAO, janela_esperada=False):
     binarios = linhas_binario(linhas)
     if not binarios:
         return ["servidor do CARLA não encontrado nesta máquina (pgrep -af CarlaUE4): "
@@ -67,7 +72,8 @@ def avisos(linhas, porta=PORTA_PADRAO):
         lista.append("%d servidores do CARLA rodando nesta máquina" % len(binarios))
     args = binarios[0].split()
     if "-RenderOffScreen" not in args:
-        lista.append("servidor sem -RenderOffScreen (com janela)")
+        if not janela_esperada:
+            lista.append("servidor sem -RenderOffScreen (com janela)")
     qualidade = _valor(args, "-quality-level")
     if (qualidade or "").lower() != "low":
         lista.append("servidor com -quality-level=%s (esperado Low)" % (qualidade or "padrão (Epic)"))
@@ -106,7 +112,17 @@ def descrever_uso(u):
             % (u["no_ar_s"], ("%.1f" % (u["no_ar_s"] / 60.0)).replace(".", ","), u["cpu_media_pct"]))
 
 
-def estado(host="localhost", porta=PORTA_PADRAO, comando=("pgrep", "-af", "CarlaUE4"), comando_ps=None):
+def com_janela(estado_servidor):
+    """True: o binário do servidor local está sem -RenderOffScreen (com janela); False: sem
+    janela; None: não deu para conferir (servidor remoto ou não encontrado)."""
+    linha = (estado_servidor or {}).get("linha")
+    if not linha:
+        return None
+    return "-RenderOffScreen" not in linha.split()[1:]
+
+
+def estado(host="localhost", porta=PORTA_PADRAO, comando=("pgrep", "-af", "CarlaUE4"), comando_ps=None,
+           janela_esperada=False):
     if host not in LOCAIS:
         return {"processos": [], "linha": None,
                 "avisos": ["servidor remoto (%s): argumentos não conferidos" % host], "uso": None}
@@ -114,4 +130,4 @@ def estado(host="localhost", porta=PORTA_PADRAO, comando=("pgrep", "-af", "Carla
     binarios = linhas_binario(linhas)
     pid = int(binarios[0].split()[0]) if binarios else None
     return {"processos": linhas, "linha": binarios[0] if binarios else None,
-            "avisos": avisos(linhas, porta), "uso": uso(pid, comando_ps)}
+            "avisos": avisos(linhas, porta, janela_esperada), "uso": uso(pid, comando_ps)}

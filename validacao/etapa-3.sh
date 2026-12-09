@@ -117,40 +117,40 @@ rc=$?; tail -1 "${EVID}/pytest.txt"
 esperar "pytest tests/ passa" test ${rc} -eq 0
 
 echo; echo "== 1. ncap/piloto.py: PI com anti-windup (único controlador de velocidade)"
-esperar "piloto PI (faixa, saturação, anti-windup, integrador limitado)" pytest_com tests/test_ncap_piloto.py piloto
+esperar "piloto PI (faixa, saturação, anti-windup, integrador limitado)" pytest_com tests/ncap/test_ncap_piloto.py piloto
 mutante ncap/piloto.py "${WORK}/piloto_sem_antiwindup.py" \
     "        if not (saturado_alto or saturado_baixo):
             self.integral = max(-self.integral_max, min(self.integral_max, candidata))" \
     "        self.integral = candidata"
 negativo_pytest "anti-windup (mutante: integra sempre, sem limite)" piloto_sem_antiwindup \
     "test_sobressinal_pequeno_na_subida test_anti_windup_depois_de_10_s_preso test_integrador_limitado" \
-    tests/test_ncap_piloto.py PILOTO_PATH="${WORK}/piloto_sem_antiwindup.py"
+    tests/ncap/test_ncap_piloto.py PILOTO_PATH="${WORK}/piloto_sem_antiwindup.py"
 
 echo; echo "== 2. ncap/ccrs.py: T0, tolerâncias (janela com fim como parâmetro), V_impact, veredito, alvo"
-esperar "ccrs (avaliador puro e integração com o run.py num mundo falso)" pytest_com tests/test_ncap_ccrs.py ccrs
+esperar "ccrs (avaliador puro e integração com o run.py num mundo falso)" pytest_com tests/ncap/test_ncap_ccrs.py ccrs
 mutante ncap/ccrs.py "${WORK}/ccrs_v_no_evento.py" \
     '"v_impacto_kmh": antes["v_kmh"] if antes else None' '"v_impacto_kmh": no_frame["v_kmh"] if no_frame else None'
 negativo_pytest "V_impact = estado antes do contato (mutante: frame do evento)" ccrs_v_no_evento \
     "test_v_impacto_e_o_estado_antes_do_contato_e_o_passo_do_contato_fica_fora_da_janela ${INTEG}" \
-    tests/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_v_no_evento.py"
+    tests/ncap/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_v_no_evento.py"
 mutante ncap/ccrs.py "${WORK}/ccrs_contato_na_janela.py" \
     'janela = [a for a in amostras if t0 is not None and t0["passo"] <= a["passo"] < fim_janela]' \
     'janela = [a for a in amostras if t0 is not None and t0["passo"] <= a["passo"] <= fim_janela]'
 negativo_pytest "o passo do contato fica fora da janela (mutante: dentro)" ccrs_contato_na_janela \
     "test_v_impacto_e_o_estado_antes_do_contato_e_o_passo_do_contato_fica_fora_da_janela test_fim_da_janela_antes_do_impacto ${INTEG}" \
-    tests/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_contato_na_janela.py"
+    tests/ncap/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_contato_na_janela.py"
 mutante ncap/ccrs.py "${WORK}/ccrs_sem_velocidade.py" \
     '    for nome, t in tol.items():
         if not t["ok"]:' '    for nome, t in tol.items():
         if not t["ok"] and nome != "velocidade":'
 negativo_pytest "velocidade fora de [v, v + 1] depois do T0 invalida (mutante: não confere)" ccrs_sem_velocidade \
     "test_fim_da_janela_antes_do_impacto test_velocidade_fora_da_faixa_depois_do_t0_invalida test_acima_de_v_mais_1_tambem_invalida ${INTEG}" \
-    tests/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_sem_velocidade.py"
+    tests/ncap/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_sem_velocidade.py"
 mutante ncap/ccrs.py "${WORK}/ccrs_qualquer_colisao.py" \
     'do_alvo = [e for e in eventos if e[1] == alvo_id]' 'do_alvo = list(eventos)'
 negativo_pytest "impacto só com o alvo (mutante: qualquer colisão)" ccrs_qualquer_colisao \
     "test_colisao_com_outro_ator_antes_do_alvo_invalida test_colisao_com_outro_ator_sozinha_nao_e_impacto ${INTEG}" \
-    tests/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_qualquer_colisao.py"
+    tests/ncap/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_qualquer_colisao.py"
 mutante ncap/ccrs.py "${WORK}/ccrs_linha_reta.py" \
     '        wp_alvo = wp_ego.next(self.distancia_centros_m)[0]     # pelos waypoints da faixa
 ' '        from types import SimpleNamespace as _N
@@ -160,69 +160,69 @@ mutante ncap/ccrs.py "${WORK}/ccrs_linha_reta.py" \
 '
 negativo_pytest "alvo pelos waypoints da faixa (mutante: em linha reta)" ccrs_linha_reta \
     "test_alvo_na_mesma_faixa_pelos_waypoints_e_nao_em_linha_reta" \
-    tests/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_linha_reta.py"
+    tests/ncap/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_linha_reta.py"
 mutante ncap/ccrs.py "${WORK}/ccrs_altura_do_ego.py" \
     "        if z_spawn is None:
             z_spawn = ego.get_transform().location.z" "        z_spawn = ego.get_transform().location.z"
 negativo_pytest "altura do alvo pelo spawn (mutante: ego.get_transform antes do 1º tick)" ccrs_altura \
     "test_alvo_na_altura_do_spawn_mesmo_sem_posicao_do_ego_antes_do_tick" \
-    tests/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_altura_do_ego.py"
+    tests/ncap/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_altura_do_ego.py"
 
 echo; echo "== 3. ncap/run.py: códigos 7/8, reta do CCRs, mapa (código 9), --renderizacao, limpeza pelo id"
-esperar "run (Etapas 1 a 3)" pytest_com tests/test_ncap_run.py run
+esperar "run (Etapas 1 a 3)" pytest_com tests/ncap/test_ncap_run.py run
 mutante ncap/run.py "${WORK}/run_codigo_ok.py" \
     '        return CODIGO_VEREDITO[r["ccrs"]["veredito"]]' '        return OK'
 negativo_pytest "código de saída do veredito (mutante: sempre 0)" run_codigo_ok "test_main_codigo_do_veredito" \
-    tests/test_ncap_ccrs.py RUN_PATH="${WORK}/run_codigo_ok.py"
+    tests/ncap/test_ncap_ccrs.py RUN_PATH="${WORK}/run_codigo_ok.py"
 mutante ncap/run.py "${WORK}/run_reta_ccrs.py" \
     "        return ccrs.reta_exigida_m(op.velocidade)" "        return config.RETA_DISTANCIA_M"
 negativo_pytest "reta do CCRs até o alvo (mutante: 200 m fixos)" run_reta_ccrs \
-    "test_reta_insuficiente_recusa_o_ccrs" tests/test_ncap_ccrs.py RUN_PATH="${WORK}/run_reta_ccrs.py"
+    "test_reta_insuficiente_recusa_o_ccrs" tests/ncap/test_ncap_ccrs.py RUN_PATH="${WORK}/run_reta_ccrs.py"
 mutante ncap/run.py "${WORK}/run_carrega_mapa.py" \
     "    if _nome_mapa(world) != op.mapa and not op.carregar_mapa:" "    if False:"
 negativo_pytest "mapa errado recusado sem load_world (mutante: carrega)" run_carrega_mapa \
     "test_mapa_errado_e_recusado_sem_load_world test_main_mapa_errado_sai_com_9" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_carrega_mapa.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_carrega_mapa.py"
 mutante ncap/run.py "${WORK}/run_renderizacao.py" \
     '        if op.renderizacao == "desligar":
             ajustes.no_rendering_mode = True' '        ajustes.no_rendering_mode = True'
 negativo_pytest "--renderizacao manter (mutante: desliga sempre)" run_renderizacao \
     "test_renderizacao_manter_nao_mexe_no_no_rendering_mode" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_renderizacao.py"
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_renderizacao.py"
 mutante ncap/run.py "${WORK}/run_sem_destroy_id.py" \
     "                if ator.destroy() is False and client is not None:" \
     "                if ator.destroy() is False and False:"
 negativo_pytest "destroy() False refeito pelo id (mutante: não refaz)" run_sem_destroy_id \
     "test_destroy_que_devolve_false_e_refeito_pelo_id" \
-    tests/test_ncap_run.py RUN_PATH="${WORK}/run_sem_destroy_id.py"
-esperar "medir_desempenho repassa --renderizacao e mostra o uso do servidor" pytest_com tests/test_ncap_medir.py medir
+    tests/ncap/test_ncap_run.py RUN_PATH="${WORK}/run_sem_destroy_id.py"
+esperar "medir_desempenho repassa --renderizacao e mostra o uso do servidor" pytest_com tests/ncap/test_ncap_medir.py medir
 
 echo; echo "== 4. ncap/repeticoes.py: mesmo resultado em N execuções e velocidade cheia"
-esperar "repeticoes (critério, sobras, código do run, evidência)" pytest_com tests/test_ncap_repeticoes.py repeticoes
+esperar "repeticoes (critério, sobras, código do run, evidência)" pytest_com tests/ncap/test_ncap_repeticoes.py repeticoes
 mutante ncap/repeticoes.py "${WORK}/rep_so_veredito.py" \
     "    consistente = not problemas
 " "    consistente = not [p for p in problemas if 'V_impact' not in p and 'passo do impacto' not in p]
 "
 negativo_pytest "compara V_impact e passo (mutante: só o veredito)" rep_so_veredito \
     "test_v_impacto_longe_da_mediana_nao_e_consistente test_passo_longe_da_mediana_nao_e_consistente test_divergencia_sai_com_1" \
-    tests/test_ncap_repeticoes.py REPETICOES_PATH="${WORK}/rep_so_veredito.py"
+    tests/ncap/test_ncap_repeticoes.py REPETICOES_PATH="${WORK}/rep_so_veredito.py"
 mutante ncap/repeticoes.py "${WORK}/rep_sem_cheia.py" "    if validos and not all(cheias):" "    if False:"
 negativo_pytest "pronto exige velocidade cheia (mutante: não confere)" rep_sem_cheia \
     "test_reprovado_com_reducao_de_velocidade_nao_e_pronto" \
-    tests/test_ncap_repeticoes.py REPETICOES_PATH="${WORK}/rep_sem_cheia.py"
+    tests/ncap/test_ncap_repeticoes.py REPETICOES_PATH="${WORK}/rep_sem_cheia.py"
 
 echo; echo "== 5. servidor (tempo no ar e CPU) e config (PROPOSTA)"
-esperar "servidor.estado com o uso do binário" pytest_com tests/test_ncap_servidor.py servidor
+esperar "servidor.estado com o uso do binário" pytest_com tests/ncap/test_ncap_servidor.py servidor
 mutante ncap/servidor.py "${WORK}/servidor_sem_uso.py" '"uso": uso(pid, comando_ps)}' '"uso": None}'
 negativo_pytest "estado registra o uso (mutante: sem o uso)" servidor_sem_uso \
     "test_estado test_estado_chama_o_ps_com_o_pid_do_binario" \
-    tests/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_uso.py"
-esperar "config: constantes do protocolo e PROPOSTAs" pytest_com tests/test_ncap_config.py config
+    tests/ncap/test_ncap_servidor.py SERVIDOR_PATH="${WORK}/servidor_sem_uso.py"
+esperar "config: constantes do protocolo e PROPOSTAs" pytest_com tests/ncap/test_ncap_config.py config
 mutante ncap/config.py "${WORK}/config_sem_proposta.py" \
     "CCRS_PARADO_KMH = 0.1         # PROPOSTA: abaixo" "CCRS_PARADO_KMH = 0.1         # abaixo"
 negativo_pytest "CCRS_PARADO_KMH marcado como PROPOSTA (mutante: sem a marca)" config_sem_proposta \
     "test_escolhas_nossas_estao_marcadas_como_proposta" \
-    tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
+    tests/ncap/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
 
 echo; echo "== 6. com o servidor do CARLA (localhost:2000) e o vcan0"
 porta_aberta() { timeout 2 bash -c '</dev/tcp/127.0.0.1/2000' 2>/dev/null; }
@@ -233,7 +233,12 @@ w = c.get_world(); s = w.get_settings(); w.wait_for_tick(5.0)
 n = sum(1 for a in w.get_actors() if a.type_id.startswith(("vehicle.", "sensor.")))
 print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode, w.get_map().name.split("/")[-1], "atores=%d" % n)' 2>/dev/null
 }
-if porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
+# feat/gravacao-replay: um servidor COM janela (UP_NCAP_JANELA=1) não vale para validar
+# (o tick passa a medir a renderização): a seção do CARLA falha com a instrução e não roda.
+servidor_com_janela() { [[ "$("${PY}" -c 'from ncap import servidor as s; print(s.com_janela(s.estado()))' 2>/dev/null)" == True ]]; }
+if servidor_com_janela; then
+    falha "servidor do CARLA COM janela (sem -RenderOffScreen): as validações exigem o servidor sem janela; a seção do CARLA não rodou. Suba sem janela: ./ncap/down_ncap.sh && ./ncap/up_ncap.sh"
+elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1; then
     ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"
     esperar "servidor assíncrono, no Town04 e sem vehicle/sensor antes (${ANTES})" \
         test "${ANTES}" = "False None False Town04 atores=0"

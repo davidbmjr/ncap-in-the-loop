@@ -318,7 +318,7 @@ chk_down_espera() {
     [[ ${n0} -eq ${ESPERA_KILL0} && "${total}" == "${ESPERA_TOTAL}" ]]
 }
 chk_pytest_receiver() { # RECEIVER TAG: o receiver trata SIGTERM e roda o close() uma vez
-    RECEIVER_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_receiver_sigterm.py -v \
+    RECEIVER_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/fork_ajustes/test_receiver_sigterm.py -v \
         > "${EVID}/pytest_receiver_$2.txt" 2>&1
 }
 chk_down_pkill_ffplay() { # depois do kill do receiver, o 2_down fecha o ffplay que sobrar
@@ -328,15 +328,15 @@ chk_down_pkill_ffplay() { # depois do kill do receiver, o 2_down fecha o ffplay 
     [[ -n "${a}" && -n "${b}" && ${b} -gt ${a} ]]
 }
 chk_pytest_kctrl() { # KEYBOARD_CONTROL TAG: o KeyboardControl não abre barramento CAN
-    KCTRL_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_keyboard_control_can.py -v \
+    KCTRL_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/fork_ajustes/test_keyboard_control_can.py -v \
         > "${EVID}/pytest_kctrl_$2.txt" 2>&1
 }
 chk_pytest_sigterm() { # CCM VCM TAG: SIGTERM repetido e limpeza protegida do cliente
-    CCM_PATH="$1" VCM_PATH="$2" "${PY}" -B -m pytest -p no:cacheprovider tests/test_sigterm.py -v \
+    CCM_PATH="$1" VCM_PATH="$2" "${PY}" -B -m pytest -p no:cacheprovider tests/fork_ajustes/test_sigterm.py -v \
         > "${EVID}/pytest_sigterm_$3.txt" 2>&1
 }
 chk_pytest_vcm() { # teste do shutdown do barramento contra um vehicle_controls_module.py
-    VCM_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/test_vehicle_controls_shutdown.py -v \
+    VCM_PATH="$1" "${PY}" -B -m pytest -p no:cacheprovider tests/fork_ajustes/test_vehicle_controls_shutdown.py -v \
         > "${EVID}/pytest_shutdown_$2.txt" 2>&1
 }
 

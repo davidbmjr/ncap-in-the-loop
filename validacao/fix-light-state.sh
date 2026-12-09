@@ -101,20 +101,20 @@ negativo_pytest() {
 echo; echo "== 1. pytest e mutantes da ponte"
 esperar "pytest tests/ passa" pytest_com tests/ todos
 grep -E "passed|failed" "${EVID}/pytest_todos.txt" | tail -1
-esperar "ponte: luzes a cada PERIODO_LEITURA_LUZES_MS" pytest_com tests/test_ncap_ponte.py ponte
+esperar "ponte: luzes a cada PERIODO_LEITURA_LUZES_MS" pytest_com tests/ncap/test_ncap_ponte.py ponte
 
 LUZES="test_luzes_so_sao_lidas_a_cada_periodo_de_leitura test_luzes_repetem_o_ultimo_valor_e_mudanca_aparece_na_leitura_seguinte"
 TRECHO='            if self.luzes is None or agenda(self.j, self.passo, config.PERIODO_LEITURA_LUZES_MS):'
 mutante ncap/ponte.py "${WORK}/ponte_todo_0x150.py" "${TRECHO}" '            if True:'
 negativo_pytest "lê as luzes só a cada 1 s (mutante: lê em todo 0x150, como na Etapa 2)" ponte_todo_0x150 \
-    "${LUZES}" tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_todo_0x150.py"
+    "${LUZES}" tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_todo_0x150.py"
 mutante ncap/ponte.py "${WORK}/ponte_uma_vez.py" "${TRECHO}" '            if self.luzes is None:'
 negativo_pytest "relê as luzes a cada 1 s (mutante: só a 1ª leitura)" ponte_uma_vez \
-    "${LUZES}" tests/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_uma_vez.py"
+    "${LUZES}" tests/ncap/test_ncap_ponte.py PONTE_PATH="${WORK}/ponte_uma_vez.py"
 mutante ncap/config.py "${WORK}/config_sem_proposta.py" \
     '# PROPOSTA: 1 s; uma mudança nas luzes' '# 1 s; uma mudança nas luzes'
 negativo_pytest "PERIODO_LEITURA_LUZES_MS marcado como PROPOSTA (mutante: sem a marca)" config_sem_proposta \
-    "test_escolhas_nossas_estao_marcadas_como_proposta" tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
+    "test_escolhas_nossas_estao_marcadas_como_proposta" tests/ncap/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
 
 # =============================================================================
 echo; echo "== 1b. cópia do etapa-2.sh (SEM_CARLA=1, SEM_REGRESSAO=1) em fix-light-state/regressao-etapa-2/"

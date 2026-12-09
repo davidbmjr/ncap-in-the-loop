@@ -17,7 +17,7 @@ import signal
 
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 RECEIVER_PATH = pathlib.Path(os.environ.get("RECEIVER_PATH", REPO / "avtp_network" / "receiver.py"))
 
 

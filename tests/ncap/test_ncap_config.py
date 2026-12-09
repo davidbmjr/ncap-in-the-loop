@@ -34,7 +34,7 @@ PROPOSTAS = ("TIMEOUT_S", "PASSO_S", "PASSOS_MEDICAO", "AQUECIMENTO_PASSOS", "RE
              "PERIODO_LEITURA_LUZES_MS",
              # feat/gravacao-replay
              "VISUAL_TEXTO_PASSOS", "VISUAL_SEGURAR_S", "VISUAL_CAMERA", "VISUAL_TEXTO_ALTURA_M",
-             "VISUAL_VREL_MIN_M_S", "REPLAY_ANTES_DO_T0_S")
+             "VISUAL_VREL_MIN_M_S", "REPLAY_ANTES_DO_T0_S", "REPLAY_MARCA_ACIMA_M", "REPLAY_MARCA_S")
 # Etapa 4: constantes do radar que vêm do PDF (citam a seção ou a tabela na mesma linha)
 DO_PDF_RADAR = ("RADAR_CICLO_OBJETOS_FAIXA_MS", "RADAR_CICLO_ESTADO_MS", "RADAR_MAX_OBJETOS",
                 "RADAR_MEAS_COUNTER_MODULO", "RADAR_ALCANCE_M", "RADAR_VERSAO")

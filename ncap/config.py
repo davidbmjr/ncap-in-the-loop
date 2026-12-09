@@ -202,5 +202,4 @@ VISUAL_CAMERA = (8.0, 3.0, -12.0)
 VISUAL_TEXTO_ALTURA_M = 2.5   # PROPOSTA: altura do texto acima do centro do ego
 VISUAL_VREL_MIN_M_S = 0.25    # PROPOSTA: TTC só com VrelLong < -0,25 m/s (1 LSB do Obj_VrelLong)
 REPLAY_ANTES_DO_T0_S = 1.0    # PROPOSTA: --a-partir t0 começa o replay 1 s antes do T0
-REPLAY_PAINEL_VIDA_QUADROS = 2   # PROPOSTA: o painel do replay é redesenhado a cada tick do servidor, no ego, e vive ~2 quadros
 REPLAY_MARCA_ACIMA_M = 1.0    # PROPOSTA: as marcas do T0 e do impacto ficam 1 m acima do painel do replay

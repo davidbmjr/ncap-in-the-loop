@@ -17,7 +17,7 @@ na gravação, o frame em que ela começou e os passos do T0 e do impacto.
      sobre o ego, o texto amarelo do --visual (velocidade, DistLong e TTC), refeito do JSON pelo
      textos_do_painel (feat/replay-painel): os desenhos do --visual não ficam na gravação. O
      valor troca a cada VISUAL_TEXTO_PASSOS; o texto é redesenhado a cada tick do servidor, na
-     posição atual do ego, com vida de ~2 quadros. As marcas ficam 1 m acima dele. Um tick do
+     posição atual do ego, com a vida padrão do CARLA (1 quadro). As marcas ficam 1 m acima dele. Um tick do
      servidor cobre 1 ou 2 passos: o valor pode trocar até ~1 passo deslocado;
   5. no finally (também no Ctrl+C e no SIGTERM, com os sinais ignorados): stop_replayer(False)
      e confere, como os etapa-N.sh, que o servidor está assíncrono e sem vehicle.*/sensor.*.
@@ -192,7 +192,7 @@ def _marcar(world, texto, log):
     return True
 
 
-def _escrever_painel(world, cache, texto, vida_s):
+def _escrever_painel(world, cache, texto):
     """O texto do painel sobre o ego do replay, em amarelo, como o --visual (Visual._escrever)."""
     if cache.get("hero") is None:
         cache["hero"] = _hero(world)
@@ -200,7 +200,7 @@ def _escrever_painel(world, cache, texto, vida_s):
             return False
     loc = cache["hero"].get_transform().location
     world.debug.draw_string(carla.Location(x=loc.x, y=loc.y, z=loc.z + config.VISUAL_TEXTO_ALTURA_M),
-                            texto, draw_shadow=True, color=carla.Color(255, 255, 0), life_time=vida_s)
+                            texto, draw_shadow=True, color=carla.Color(255, 255, 0))   # sem life_time: 1 quadro
     return True
 
 
@@ -281,9 +281,10 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
                  "marcas": [{"t_s": t, "texto": x, "vista": False, "no_mundo": False} for t, x in pendentes]}
     # painel (o texto amarelo do --visual): o VALOR troca a cada VISUAL_TEXTO_PASSOS do tempo da
     # gravação (o texto do 1º passo do bloco, como no --visual), mas o texto é redesenhado a cada
-    # tick do servidor, na posição atual do ego, e vive só ~REPLAY_PAINEL_VIDA_QUADROS quadros: o
-    # draw_string fica no ponto do mundo, e um texto que vivesse um bloco inteiro ficaria para trás
-    # do ego (visto na 680M: dois textos, um embaixo do outro)
+    # tick do servidor, na posição atual do ego, com a vida padrão do CARLA (sem life_time: 1
+    # quadro). O draw_string fica no ponto do mundo: com vida de 1,5 bloco ou mesmo de 2 quadros,
+    # o texto anterior ficava atrás do ego (visto na 680M: dois textos, um um pouco abaixo do outro).
+    # Com 1 quadro, um texto só e sem piscar (visto na 680M, 2026-12-09)
     textos, info_painel = textos_do_painel(r)
     for aviso in info_painel["avisos"]:
         log("  aviso (painel): %s" % aviso)
@@ -297,18 +298,15 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
         fim_s = (duracao or 0.0) + 0.5
         snap = world.wait_for_tick(config.TIMEOUT_S)
         e0, w0, ticks = snap.timestamp.elapsed_seconds, relogio(), 0
-        e_anterior = e0
         t = inicio
         while t < fim_s:
             snap = world.wait_for_tick(config.TIMEOUT_S)
             ticks += 1
-            dt, e_anterior = snap.timestamp.elapsed_seconds - e_anterior, snap.timestamp.elapsed_seconds
             t = inicio + (snap.timestamp.elapsed_seconds - e0) * op.fator
             p = int(round(t / g["passo_s"])) - desloc
             if 0 <= p < len(textos):
                 bloco = p // config.VISUAL_TEXTO_PASSOS
-                vida = config.REPLAY_PAINEL_VIDA_QUADROS * (dt if dt > 0 else 1.0 / 30)
-                if _escrever_painel(world, cache, textos[bloco * config.VISUAL_TEXTO_PASSOS], vida):
+                if _escrever_painel(world, cache, textos[bloco * config.VISUAL_TEXTO_PASSOS]):
                     resultado["painel"]["textos_desenhados"] += 1
                     if bloco != bloco_mostrado:
                         bloco_mostrado = bloco

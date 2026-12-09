@@ -333,8 +333,8 @@ def _gravacao_com_painel(tmp_path, n=1284):
 
 @pytest.mark.parametrize("fator", [1.0, 2.0, 0.5])
 def test_replay_redesenha_o_painel_a_cada_tick_no_ego(tmp_path, fator):
-    """O texto é redesenhado a CADA tick do servidor, na posição atual do ego, com vida de
-    ~REPLAY_PAINEL_VIDA_QUADROS quadros (não fica para trás no mundo); o VALOR só troca a cada
+    """O texto é redesenhado a CADA tick do servidor, na posição atual do ego, sem life_time (a
+    vida padrão do CARLA: 1 quadro; não fica para trás no mundo); o VALOR só troca a cada
     VISUAL_TEXTO_PASSOS (o texto do 1º passo do bloco, como no --visual). As marcas ficam
     REPLAY_MARCA_ACIMA_M acima do painel."""
     _sem_radar_dbc()
@@ -353,7 +353,7 @@ def test_replay_redesenha_o_painel_a_cada_tick_no_ego(tmp_path, fator):
     assert res["painel"]["blocos"] == len({p // k_bloco for p in no_trecho})
     assert res["painel"]["radar"] and res["painel"]["velocidade"] and res["painel"]["textos"] == 1284
     for _, k in amarelos:
-        assert k["life_time"] == pytest.approx(cfg.REPLAY_PAINEL_VIDA_QUADROS * 0.05)   # 2 quadros, com qualquer fator
+        assert "life_time" not in k                    # 1 quadro (padrão do CARLA), com qualquer fator
         assert k["draw_shadow"] is True and k["loc"]["z"] == pytest.approx(cfg.VISUAL_TEXTO_ALTURA_M)
     # as marcas vermelhas continuam, acima do painel
     marcas = [(t, k) for t, k in m.desenhos_k if k["color"] == (255, 64, 64)]

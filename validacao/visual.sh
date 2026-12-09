@@ -160,7 +160,7 @@ mutante ncap/run.py "${WORK}/run_caminho_relativo.py" \
 negativo_pytest "caminho da gravação absoluto (mutante: relativo, iria para o .carla_home/)" run_caminho_relativo \
     "test_caminho_da_gravacao_e_sempre_absoluto" "${T_VISUAL}" RUN_PATH="${WORK}/run_caminho_relativo.py"
 
-echo; echo "== 3. python -m ncap.replay: follow do ego, T0/impacto, mapa (código 12), servidor limpo no fim"
+echo; echo "== 3. python -m ncap.replay: follow do ego, T0/impacto, mapa (código 12), servidor limpo no fim, painel (texto do --visual refeito do JSON)"
 esperar "replay (cliente e mundo falsos)" pytest_com "${T_REPLAY}" replay
 mutante ncap/replay.py "${WORK}/replay_keep.py" \
     "            client.stop_replayer(False)      # keep_actors=False" "            client.stop_replayer(True)      # keep_actors=False"
@@ -181,6 +181,49 @@ mutante ncap/replay.py "${WORK}/replay_sem_mapa.py" \
     "    if mapa != atual:" "    if False:"
 negativo_pytest "mapa da gravação diferente recusa com 12 (mutante: não confere; faria load_world)" replay_sem_mapa \
     "test_mapa_diferente_recusa_com_12_sem_replay_file" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_sem_mapa.py"
+# painel do replay (feat/replay-painel): o texto do --visual refeito do JSON, como o CAN mostrou
+mutante ncap/replay.py "${WORK}/replay_painel_sem_atraso.py" \
+    '            quadros = ponte.codificar({"VehicleSpeed": serie[i - 1]}, {visual_mod.ID_VELOCIDADE})' \
+    '            quadros = ponte.codificar({"VehicleSpeed": serie[i]}, {visual_mod.ID_VELOCIDADE})'
+negativo_pytest "painel: velocidade com o atraso de 1 passo do CAN (mutante: serie[i])" replay_painel_sem_atraso \
+    "test_painel_velocidade_com_atraso_de_1_passo" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_sem_atraso.py"
+mutante ncap/replay.py "${WORK}/replay_painel_sem_segurar.py" \
+    "        h = listas.get(i)
+" "        h = listas.get(i)
+        painel.objetos = painel.objetos if h is not None else []
+"
+negativo_pytest "painel: o radar segura a última lista entre os ciclos (mutante: só no j exato)" replay_painel_sem_segurar \
+    "test_painel_radar_segura_a_ultima_lista_entre_os_ciclos test_painel_quantiza_como_o_can test_painel_sem_dados_ou_sem_radar_dbc" \
+    "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_sem_segurar.py"
+mutante ncap/replay.py "${WORK}/replay_painel_sem_quantizar.py" \
+    '            quadros = radar.quadros_objetos([dict(o) for o in h["objetos"]])' \
+    '            quadros = []
+            painel.objetos = [(o["x"], o["y"], o["vx"]) for o in h["objetos"]]'
+negativo_pytest "painel: DistLong e VrelLong quantizadas pelos quadros (mutante: a verdade do histórico)" replay_painel_sem_quantizar \
+    "test_painel_quantiza_como_o_can" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_sem_quantizar.py"
+# desenho: redesenhado a cada tick no ego, com a vida padrão do CARLA, 1 quadro (com mais, o texto
+# anterior fica para trás no mundo: dois textos, visto na 680M); marcas acima do painel
+mutante ncap/replay.py "${WORK}/replay_painel_so_no_bloco.py" \
+    "            if 0 <= p < len(textos):" \
+    "            if 0 <= p < len(textos) and p // config.VISUAL_TEXTO_PASSOS != bloco_mostrado:"
+negativo_pytest "painel: redesenhado a cada tick no ego (mutante: só quando o valor troca)" replay_painel_so_no_bloco \
+    "test_replay_redesenha_o_painel_a_cada_tick_no_ego" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_so_no_bloco.py"
+mutante ncap/replay.py "${WORK}/replay_painel_vida_longa.py" \
+    "                            texto, draw_shadow=True, color=carla.Color(255, 255, 0))   # sem life_time: 1 quadro" \
+    "                            texto, draw_shadow=True, color=carla.Color(255, 255, 0), life_time=0.033)   # 2 quadros"
+negativo_pytest "painel: vida de 1 quadro, sem life_time (mutante: 2 quadros, o texto anterior fica atrás)" replay_painel_vida_longa \
+    "test_replay_redesenha_o_painel_a_cada_tick_no_ego" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_painel_vida_longa.py"
+mutante ncap/replay.py "${WORK}/replay_marca_na_altura_do_painel.py" \
+    "    z = loc.z + config.VISUAL_TEXTO_ALTURA_M + config.REPLAY_MARCA_ACIMA_M     # acima do painel" \
+    "    z = loc.z + config.VISUAL_TEXTO_ALTURA_M     # acima do painel"
+negativo_pytest "marcas do T0/impacto acima do painel (mutante: na mesma altura, uma cobre a outra)" replay_marca_na_altura_do_painel \
+    "test_replay_redesenha_o_painel_a_cada_tick_no_ego" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_marca_na_altura_do_painel.py"
+mutante ncap/replay.py "${WORK}/replay_marca_uma_vez.py" \
+    '                if m["vista"] and agora < m["ate_s"]:      # redesenhada no ego por REPLAY_MARCA_S' \
+    '                if m["vista"] and not m["no_mundo"]:      # redesenhada no ego por REPLAY_MARCA_S'
+negativo_pytest "marcas redesenhadas no ego por REPLAY_MARCA_S (mutante: uma vez só, fica para trás no mundo)" replay_marca_uma_vez \
+    "test_replay_segue_o_ego_marca_t0_e_impacto_e_termina_limpo test_replay_redesenha_o_painel_a_cada_tick_no_ego" \
+    "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_marca_uma_vez.py"
 
 echo; echo "== 4. ncap.run --visual, servidor com janela (servidor.py, medir_desempenho)"
 mutante ncap/run.py "${WORK}/run_visual_desliga.py" \

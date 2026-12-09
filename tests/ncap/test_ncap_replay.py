@@ -50,9 +50,13 @@ class Ator:
 class Mundo:
     def __init__(self, sincrono=False, mapa="Carla/Maps/Town04", sobras=(), interromper_no_tick=None):
         self.sincrono, self.mapa, self.atores = sincrono, mapa, list(sobras)
-        self.elapsed, self.ticks, self.desenhos = 0.0, 0, []
+        self.elapsed, self.ticks, self.desenhos, self.desenhos_k = 0.0, 0, [], []
         self.interromper_no_tick = interromper_no_tick
-        self.debug = SimpleNamespace(draw_string=lambda loc, texto, **k: self.desenhos.append(texto))
+        self.debug = SimpleNamespace(draw_string=self._desenhar)
+
+    def _desenhar(self, loc, texto, **k):
+        self.desenhos.append(texto)
+        self.desenhos_k.append((texto, dict(k, loc=loc)))
 
     def get_settings(self):
         return SimpleNamespace(synchronous_mode=self.sincrono)
@@ -144,7 +148,8 @@ def test_replay_segue_o_ego_marca_t0_e_impacto_e_termina_limpo(gravacao):
     assert ("replay_file", gravacao, 0.0, 0.0, 124) in c.chamadas       # follow_id = o ego
     assert ("fator", 2.0) in c.chamadas
     assert [x["vista"] for x in res["marcas"]] == [True, True]
-    assert m.desenhos == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    assert list(dict.fromkeys(m.desenhos)) == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    assert all(x["no_mundo"] and x["desenhos"] > 1 for x in res["marcas"])   # redesenhadas no ego
     assert ("stop_replayer", False) in c.chamadas
     assert res["fim"] == {"parado": True, "sincrono": False, "sobras": [], "destruidos_pelo_id": [124, 126]}
 
@@ -240,3 +245,135 @@ def test_stop_replayer_false_remove_os_atores_quando_a_limpeza_pelo_id_falha(gra
     c = Cliente(m, destruir_no_stop=True, destroy_falha=True)
     assert replay.main([gravacao], fabrica_cliente=lambda *a: c) == replay.OK
     assert m.atores == [] and not any(x[0] == "batch" for x in c.chamadas)
+
+
+# --- painel do replay (feat/replay-painel): o texto do --visual refeito a partir do JSON ---------
+
+def _sem_radar_dbc():
+    if not replay.radar_mod.dbc_existe():
+        import warnings
+        msg = "ncap/dbc/radar.dbc ausente (fora do git, copie à mão): teste pulado"
+        warnings.warn(msg)
+        pytest.skip(msg)
+
+
+def _obj(x, vx, ident=0, y=0.0):
+    return {"ator": 126, "tipo": "vehicle", "x": x, "y": y, "vx": vx, "vy": 0.0, "dyn": 1, "id": ident}
+
+
+def _relatorio(v_kmh=None, historico=None, passos=None):
+    r = {"gravacao": dict(GRAVACAO), "passos": passos}
+    if v_kmh is not None:
+        r["ccrs"] = {"serie": {"v_kmh": list(v_kmh)}}
+    if historico is not None:
+        r["radar"] = {"historico": historico}
+    return r
+
+
+def test_painel_velocidade_com_atraso_de_1_passo():
+    """A transmissão i leva o estado lido depois do tick i-1 (o que o vis.passo(i) vê)."""
+    textos, info = replay.textos_do_painel(_relatorio(v_kmh=[10.0, 20.0, 30.0], historico=None))
+    assert info["velocidade"] and not info["radar"] and len(textos) == 3
+    assert textos[0].startswith("ego — km/h")        # o estado de antes do laço não está no JSON
+    assert textos[1].startswith("ego 10,0 km/h") and textos[2].startswith("ego 20,0 km/h")
+
+
+def test_painel_radar_segura_a_ultima_lista_entre_os_ciclos():
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(100.0, -10.0)]},
+            {"meas": 1, "j": 7, "objetos": [_obj(90.0, -10.0)]}]
+    textos, info = replay.textos_do_painel(_relatorio(v_kmh=[36.0] * 9, historico=hist))
+    assert info["radar"]
+    assert all("DistLong 100,0 m | TTC 10,00 s" in t for t in textos[:7])
+    assert all("DistLong 90,0 m | TTC 9,00 s" in t for t in textos[7:])
+
+
+def test_painel_quantiza_como_o_can():
+    """x = 55,93 m sai no CAN como 56,0 m (0,2 m por LSB) e vx = -13,9 m/s como -14,0 (0,25):
+    o texto e o TTC usam os valores quantizados, não a verdade do histórico."""
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(55.93, -13.9)]}]
+    textos, _ = replay.textos_do_painel(_relatorio(v_kmh=[50.004, 50.006], historico=hist))
+    assert textos[1] == "ego 50,0 km/h | DistLong 56,0 m | TTC 4,00 s"
+
+
+def test_painel_mais_perto_e_lista_vazia():
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(80.0, -10.0, 0), _obj(40.0, -10.0, 1, y=2.0)]},
+            {"meas": 1, "j": 1, "objetos": []}]
+    textos, _ = replay.textos_do_painel(_relatorio(v_kmh=[0.0, 0.0, 0.0], historico=hist))
+    assert "DistLong 40,0 m" in textos[0]
+    assert textos[1].endswith("DistLong — m | TTC — s") and textos[2].endswith("DistLong — m | TTC — s")
+
+
+def test_painel_sem_dados_ou_sem_radar_dbc(monkeypatch):
+    textos, info = replay.textos_do_painel(_relatorio())
+    assert textos == [] and not info["velocidade"] and not info["radar"] and len(info["avisos"]) == 2
+    # só o radar (sem a série): a velocidade fica "—" e o número de passos vem do JSON
+    _sem_radar_dbc()
+    hist = [{"meas": 0, "j": 0, "objetos": [_obj(20.0, -5.0)]}]
+    textos, info = replay.textos_do_painel(_relatorio(historico=hist, passos=2))
+    assert textos == ["ego — km/h | DistLong 20,0 m | TTC 4,00 s"] * 2 and info["avisos"]
+    # sem o radar.dbc: só a velocidade, com aviso (não quebra o replay)
+    monkeypatch.setattr(replay.radar_mod, "dbc_existe", lambda caminho=None: False)
+    textos, info = replay.textos_do_painel(_relatorio(v_kmh=[5.0, 5.0], historico=hist))
+    assert not info["radar"] and textos[1] == "ego 5,0 km/h | DistLong — m | TTC — s"
+    assert any("radar.dbc" in a for a in info["avisos"])
+
+
+def _gravacao_com_painel(tmp_path, n=1284):
+    """JSON com a gravação, a série do CCRs (v = passo/10 km/h) e o radar a cada 7 passos."""
+    arq = tmp_path / "painel.log"
+    arq.write_bytes(b"gravacao")
+    hist = [{"meas": k, "j": j, "objetos": [_obj(150.0 - j * 0.1, -14.0)]} for k, j in enumerate(range(0, n, 7))]
+    r = {"gravacao": dict(GRAVACAO, arquivo=str(arq)), "ccrs": {"serie": {"v_kmh": [i / 10.0 for i in range(n)]}},
+         "radar": {"historico": hist}, "passos": n}
+    (tmp_path / "painel.log.json").write_text(json.dumps(r), encoding="utf-8")
+    return str(arq), r
+
+
+@pytest.mark.parametrize("fator", [1.0, 2.0, 0.5])
+def test_replay_redesenha_o_painel_a_cada_tick_no_ego(tmp_path, fator):
+    """O texto é redesenhado a CADA tick do servidor, na posição atual do ego, sem life_time (a
+    vida padrão do CARLA: 1 quadro; não fica para trás no mundo); o VALOR só troca a cada
+    VISUAL_TEXTO_PASSOS (o texto do 1º passo do bloco, como no --visual). As marcas ficam
+    REPLAY_MARCA_ACIMA_M acima do painel."""
+    _sem_radar_dbc()
+    arq, r = _gravacao_com_painel(tmp_path)
+    esperados, _ = replay.textos_do_painel(r)
+    m = Mundo()
+    res = replay.reproduzir(Cliente(m), opcoes(arq, "--fator", str(fator)), log=lambda *a: None)
+    cfg, k_bloco = replay.config, replay.config.VISUAL_TEXTO_PASSOS
+    # o mundo falso anda 0,05 s por tick: o tick k é o tempo k * 0,05 * fator da gravação
+    desloc = GRAVACAO["frame0"] - GRAVACAO["frame_inicio"] - 1
+    passos = [int(round(k * 0.05 * fator / GRAVACAO["passo_s"])) - desloc for k in range(1, res["ticks"] + 1)]
+    no_trecho = [p for p in passos if 0 <= p < len(esperados)]
+    amarelos = [(t, k) for t, k in m.desenhos_k if k["color"] == (255, 255, 0)]
+    assert [t for t, _ in amarelos] == [esperados[(p // k_bloco) * k_bloco] for p in no_trecho]
+    assert res["painel"]["textos_desenhados"] == len(amarelos) == len(no_trecho)
+    assert res["painel"]["blocos"] == len({p // k_bloco for p in no_trecho})
+    assert res["painel"]["radar"] and res["painel"]["velocidade"] and res["painel"]["textos"] == 1284
+    for _, k in amarelos:
+        assert "life_time" not in k                    # 1 quadro (padrão do CARLA), com qualquer fator
+        assert k["draw_shadow"] is True and k["loc"]["z"] == pytest.approx(cfg.VISUAL_TEXTO_ALTURA_M)
+    # as marcas vermelhas: acima do painel, redesenhadas no ego a cada tick (1 quadro) por
+    # REPLAY_MARCA_S de relógio (aqui, 3 s / 0,05 s por tick = 60 ticks), sem ficar no ponto do mundo
+    marcas = [(t, k) for t, k in m.desenhos_k if k["color"] == (255, 64, 64)]
+    assert list(dict.fromkeys(t for t, _ in marcas)) == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    for _, k in marcas:
+        assert k["loc"]["z"] == pytest.approx(cfg.VISUAL_TEXTO_ALTURA_M + cfg.REPLAY_MARCA_ACIMA_M)
+        assert "life_time" not in k
+    n_t0 = sum(t.startswith("T0") for t, _ in marcas)
+    ticks_por_marca = round(cfg.REPLAY_MARCA_S / 0.05)
+    tempo_depois_do_t0 = (res["ticks"] * 0.05 * fator - res["marcas"][0]["t_s"]) / fator   # relógio
+    if tempo_depois_do_t0 > cfg.REPLAY_MARCA_S + 0.1:
+        assert abs(n_t0 - ticks_por_marca) <= 1, n_t0
+    else:                     # o replay acaba antes: até o fim
+        assert 1 < n_t0 <= ticks_por_marca
+
+
+def test_replay_sem_dados_do_painel_nao_desenha_texto_amarelo(gravacao):
+    m = Mundo()
+    res = replay.reproduzir(Cliente(m), opcoes(gravacao), log=lambda *a: None)
+    assert res["painel"]["textos_desenhados"] == 0 and len(res["painel"]["avisos"]) == 2
+    assert not any(k["color"] == (255, 255, 0) for _, k in m.desenhos_k)

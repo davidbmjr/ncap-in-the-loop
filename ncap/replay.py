@@ -14,6 +14,12 @@ na gravação, o frame em que ela começou e os passos do T0 e do impacto.
      velocidade (set_replayer_time_factor) e --a-partir t0 começa 1 s antes do T0;
   4. acompanha o tempo do replay pelos ticks do servidor e marca o T0 e o impacto (terminal e
      texto no mundo, sobre o ego do replay) e mede o FPS do servidor (informação);
+     sobre o ego, o texto amarelo do --visual (velocidade, DistLong e TTC), refeito do JSON pelo
+     textos_do_painel (feat/replay-painel): os desenhos do --visual não ficam na gravação. O
+     valor troca a cada VISUAL_TEXTO_PASSOS; o texto é redesenhado a cada tick do servidor, na
+     posição atual do ego, com a vida padrão do CARLA (1 quadro). As marcas também são
+     redesenhadas no ego, por REPLAY_MARCA_S (3 s de relógio), 1 m acima do painel. Um tick do
+     servidor cobre 1 ou 2 passos: o valor pode trocar até ~1 passo deslocado;
   5. no finally (também no Ctrl+C e no SIGTERM, com os sinais ignorados): stop_replayer(False)
      e confere, como os etapa-N.sh, que o servidor está assíncrono e sem vehicle.*/sensor.*.
      Medido no 0.9.15: quando o replay chega ao fim sozinho, o stop_replayer(False) NÃO remove
@@ -35,6 +41,9 @@ import time
 import carla
 
 from ncap import config
+from ncap import ponte as ponte_mod
+from ncap import radar as radar_mod
+from ncap import visual as visual_mod
 
 OK, ERRO, SERVIDOR_SINCRONO, MAPA_DA_GRAVACAO, INTERROMPIDO = 0, 1, 3, 12, 130
 
@@ -105,6 +114,61 @@ def inicio_do_replay(g, a_partir):
     return 0.0
 
 
+def textos_do_painel(r, db_veiculo=None, db_radar=None):
+    """O texto amarelo do --visual em cada passo (feat/replay-painel), refeito a partir do JSON.
+
+    Os desenhos do --visual não ficam na gravação. Aqui, os quadros que o CAN levou são
+    refeitos pelo MESMO código do laço (Ponte.codificar e Radar.quadros_objetos: quantização e
+    saturação do DBC) e decodificados pelo MESMO visual.Painel, na ordem das transmissões:
+      - transmissão j = i (enviada antes do tick i) leva o estado lido depois do tick i-1:
+        velocidade = ccrs.serie.v_kmh[i-1] (o atraso de 1 passo que a ECU vê); no passo 0, o
+        estado de antes do laço não está no JSON e a velocidade fica "—";
+      - lista do radar: o item do radar.historico com esse j; entre dois ciclos, o Painel
+        continua com a última lista, como no CAN.
+    Limite: a série e o histórico estão arredondados em 4 casas antes da quantização (um valor
+    na fronteira de um LSB pode sair 1 LSB diferente; o teste com o CARLA mede).
+
+    Devolve (textos, info): textos[i] é o que o vis.passo(i) desenharia (lista vazia se não houver
+    nada para mostrar); info = {"velocidade", "radar", "avisos"}.
+    """
+    g = r.get("gravacao") or {}
+    passo_s = g.get("passo_s") or r.get("passo_s") or config.PASSO_S
+    serie = ((r.get("ccrs") or {}).get("serie") or {}).get("v_kmh")
+    historico = (r.get("radar") or {}).get("historico")
+    info = {"velocidade": bool(serie), "radar": False, "avisos": []}
+    if not serie:
+        info["avisos"].append("sem ccrs.serie no JSON: a velocidade aparece como —")
+    if historico is None:
+        info["avisos"].append("sem radar.historico no JSON (--sem-radar?): DistLong e TTC aparecem como —")
+    elif db_radar is None and not radar_mod.dbc_existe():
+        info["avisos"].append("%s: DistLong e TTC aparecem como —" % radar_mod.mensagem_dbc_ausente())
+    else:
+        db_radar = db_radar or radar_mod.carregar_dbc()
+        info["radar"] = True
+    if not (info["velocidade"] or info["radar"]):
+        return [], info
+    db_veiculo = db_veiculo or ponte_mod.carregar_dbc()
+    ponte = ponte_mod.Ponte(None, passo_s, db=db_veiculo)
+    radar = radar_mod.Radar(None, passo_s, db=db_radar) if info["radar"] else None
+    painel = visual_mod.Painel(None, None, db_veiculo=db_veiculo, db_radar=db_radar)
+    listas = {h["j"]: h for h in historico} if info["radar"] else {}
+    n = len(serie) if serie else int(r.get("passos") or 0)
+    textos = []
+    for i in range(n):
+        if serie and i >= 1:
+            quadros = ponte.codificar({"VehicleSpeed": serie[i - 1]}, {visual_mod.ID_VELOCIDADE})
+            for msg in quadros:
+                painel.processar(msg)
+        h = listas.get(i)
+        if h is not None:
+            radar.meas = h["meas"]
+            quadros = radar.quadros_objetos([dict(o) for o in h["objetos"]])
+            for msg in quadros:
+                painel.processar(msg)
+        textos.append(painel.texto())
+    return textos, info
+
+
 def sobras(world):
     return ["%s (id %d)" % (a.type_id, a.id) for a in world.get_actors()
             if a.type_id.startswith("vehicle.") or a.type_id.startswith("sensor.")]
@@ -117,14 +181,30 @@ def _hero(world):
     return None
 
 
-def _marcar(world, texto, log):
-    log("  >> %s" % texto)
-    hero = _hero(world)
-    if hero is None:
-        return False
-    loc = hero.get_transform().location
+def _marcar(world, cache, texto):
+    """A marca (T0 ou impacto) sobre o ego, acima do painel, com vida de 1 quadro: o reproduzir
+    a redesenha a cada tick durante REPLAY_MARCA_S. Desenhada uma vez com vida longa, ela ficava
+    no ponto do mundo e o ego (a ~14 m/s) a deixava para trás antes de dar para ler (680M)."""
+    if cache.get("hero") is None:
+        cache["hero"] = _hero(world)
+        if cache["hero"] is None:
+            return False
+    loc = cache["hero"].get_transform().location
+    z = loc.z + config.VISUAL_TEXTO_ALTURA_M + config.REPLAY_MARCA_ACIMA_M     # acima do painel
+    world.debug.draw_string(carla.Location(x=loc.x, y=loc.y, z=z),
+                            texto, draw_shadow=True, color=carla.Color(255, 64, 64))   # 1 quadro
+    return True
+
+
+def _escrever_painel(world, cache, texto):
+    """O texto do painel sobre o ego do replay, em amarelo, como o --visual (Visual._escrever)."""
+    if cache.get("hero") is None:
+        cache["hero"] = _hero(world)
+        if cache["hero"] is None:
+            return False
+    loc = cache["hero"].get_transform().location
     world.debug.draw_string(carla.Location(x=loc.x, y=loc.y, z=loc.z + config.VISUAL_TEXTO_ALTURA_M),
-                            texto, draw_shadow=True, color=carla.Color(255, 64, 64), life_time=3.0)
+                            texto, draw_shadow=True, color=carla.Color(255, 255, 0))   # sem life_time: 1 quadro
     return True
 
 
@@ -203,6 +283,18 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
         log("  marca em %.2f s do replay: %s" % (t, texto))
     resultado = {"arquivo": op.arq, "mapa": mapa, "duracao_s": duracao, "inicio_s": inicio, "fator": op.fator,
                  "marcas": [{"t_s": t, "texto": x, "vista": False, "no_mundo": False} for t, x in pendentes]}
+    # painel (o texto amarelo do --visual): o VALOR troca a cada VISUAL_TEXTO_PASSOS do tempo da
+    # gravação (o texto do 1º passo do bloco, como no --visual), mas o texto é redesenhado a cada
+    # tick do servidor, na posição atual do ego, com a vida padrão do CARLA (sem life_time: 1
+    # quadro). O draw_string fica no ponto do mundo: com vida de 1,5 bloco ou mesmo de 2 quadros,
+    # o texto anterior ficava atrás do ego (visto na 680M: dois textos, um um pouco abaixo do outro).
+    # Com 1 quadro, um texto só e sem piscar (visto na 680M, 2026-12-09)
+    textos, info_painel = textos_do_painel(r)
+    for aviso in info_painel["avisos"]:
+        log("  aviso (painel): %s" % aviso)
+    resultado["painel"] = dict(info_painel, textos=len(textos), textos_desenhados=0, blocos=0)
+    desloc = g["frame0"] - g["frame_inicio"] - 1          # o inverso do tempo_do_passo
+    bloco_mostrado, cache = None, {}
     try:
         client.set_replayer_time_factor(op.fator)
         resposta = client.replay_file(op.arq, inicio, 0.0, g["ego_id"])
@@ -215,15 +307,29 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
             snap = world.wait_for_tick(config.TIMEOUT_S)
             ticks += 1
             t = inicio + (snap.timestamp.elapsed_seconds - e0) * op.fator
+            p = int(round(t / g["passo_s"])) - desloc
+            if 0 <= p < len(textos):
+                bloco = p // config.VISUAL_TEXTO_PASSOS
+                if _escrever_painel(world, cache, textos[bloco * config.VISUAL_TEXTO_PASSOS]):
+                    resultado["painel"]["textos_desenhados"] += 1
+                    if bloco != bloco_mostrado:
+                        bloco_mostrado = bloco
+                        resultado["painel"]["blocos"] += 1
+            agora = snap.timestamp.elapsed_seconds
             for m in resultado["marcas"]:
                 if not m["vista"] and t >= m["t_s"]:
-                    m["vista"] = True
-                    m["no_mundo"] = _marcar(world, m["texto"], log)
+                    m["vista"], m["ate_s"] = True, agora + config.REPLAY_MARCA_S
+                    log("  >> %s" % m["texto"])
+                if m["vista"] and agora < m["ate_s"]:      # redesenhada no ego por REPLAY_MARCA_S
+                    if _marcar(world, cache, m["texto"]):
+                        m["no_mundo"] = True
+                        m["desenhos"] = m.get("desenhos", 0) + 1
         segundos = relogio() - w0
         resultado["fps_servidor"] = ticks / segundos if segundos > 0 else None
         resultado["ticks"] = ticks
-        log("fim do replay: %d ticks do servidor em %.1f s (%.1f FPS)" % (
-            ticks, segundos, resultado["fps_servidor"] or 0.0))
+        log("fim do replay: %d ticks do servidor em %.1f s (%.1f FPS); painel: %d desenhos, %d valores" % (
+            ticks, segundos, resultado["fps_servidor"] or 0.0, resultado["painel"]["textos_desenhados"],
+            resultado["painel"]["blocos"]))
     finally:
         resultado["fim"] = encerrar(client, world, log, antes)
     return resultado

@@ -17,7 +17,8 @@ na gravação, o frame em que ela começou e os passos do T0 e do impacto.
      sobre o ego, o texto amarelo do --visual (velocidade, DistLong e TTC), refeito do JSON pelo
      textos_do_painel (feat/replay-painel): os desenhos do --visual não ficam na gravação. O
      valor troca a cada VISUAL_TEXTO_PASSOS; o texto é redesenhado a cada tick do servidor, na
-     posição atual do ego, com a vida padrão do CARLA (1 quadro). As marcas ficam 1 m acima dele. Um tick do
+     posição atual do ego, com a vida padrão do CARLA (1 quadro). As marcas também são
+     redesenhadas no ego, por REPLAY_MARCA_S (3 s de relógio), 1 m acima do painel. Um tick do
      servidor cobre 1 ou 2 passos: o valor pode trocar até ~1 passo deslocado;
   5. no finally (também no Ctrl+C e no SIGTERM, com os sinais ignorados): stop_replayer(False)
      e confere, como os etapa-N.sh, que o servidor está assíncrono e sem vehicle.*/sensor.*.
@@ -180,15 +181,18 @@ def _hero(world):
     return None
 
 
-def _marcar(world, texto, log):
-    log("  >> %s" % texto)
-    hero = _hero(world)
-    if hero is None:
-        return False
-    loc = hero.get_transform().location
+def _marcar(world, cache, texto):
+    """A marca (T0 ou impacto) sobre o ego, acima do painel, com vida de 1 quadro: o reproduzir
+    a redesenha a cada tick durante REPLAY_MARCA_S. Desenhada uma vez com vida longa, ela ficava
+    no ponto do mundo e o ego (a ~14 m/s) a deixava para trás antes de dar para ler (680M)."""
+    if cache.get("hero") is None:
+        cache["hero"] = _hero(world)
+        if cache["hero"] is None:
+            return False
+    loc = cache["hero"].get_transform().location
     z = loc.z + config.VISUAL_TEXTO_ALTURA_M + config.REPLAY_MARCA_ACIMA_M     # acima do painel
     world.debug.draw_string(carla.Location(x=loc.x, y=loc.y, z=z),
-                            texto, draw_shadow=True, color=carla.Color(255, 64, 64), life_time=3.0)
+                            texto, draw_shadow=True, color=carla.Color(255, 64, 64))   # 1 quadro
     return True
 
 
@@ -311,10 +315,15 @@ def reproduzir(client, op, log=print, relogio=time.monotonic):
                     if bloco != bloco_mostrado:
                         bloco_mostrado = bloco
                         resultado["painel"]["blocos"] += 1
+            agora = snap.timestamp.elapsed_seconds
             for m in resultado["marcas"]:
                 if not m["vista"] and t >= m["t_s"]:
-                    m["vista"] = True
-                    m["no_mundo"] = _marcar(world, m["texto"], log)
+                    m["vista"], m["ate_s"] = True, agora + config.REPLAY_MARCA_S
+                    log("  >> %s" % m["texto"])
+                if m["vista"] and agora < m["ate_s"]:      # redesenhada no ego por REPLAY_MARCA_S
+                    if _marcar(world, cache, m["texto"]):
+                        m["no_mundo"] = True
+                        m["desenhos"] = m.get("desenhos", 0) + 1
         segundos = relogio() - w0
         resultado["fps_servidor"] = ticks / segundos if segundos > 0 else None
         resultado["ticks"] = ticks

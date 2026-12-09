@@ -148,7 +148,8 @@ def test_replay_segue_o_ego_marca_t0_e_impacto_e_termina_limpo(gravacao):
     assert ("replay_file", gravacao, 0.0, 0.0, 124) in c.chamadas       # follow_id = o ego
     assert ("fator", 2.0) in c.chamadas
     assert [x["vista"] for x in res["marcas"]] == [True, True]
-    assert m.desenhos == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    assert list(dict.fromkeys(m.desenhos)) == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    assert all(x["no_mundo"] and x["desenhos"] > 1 for x in res["marcas"])   # redesenhadas no ego
     assert ("stop_replayer", False) in c.chamadas
     assert res["fim"] == {"parado": True, "sincrono": False, "sobras": [], "destruidos_pelo_id": [124, 126]}
 
@@ -355,11 +356,20 @@ def test_replay_redesenha_o_painel_a_cada_tick_no_ego(tmp_path, fator):
     for _, k in amarelos:
         assert "life_time" not in k                    # 1 quadro (padrão do CARLA), com qualquer fator
         assert k["draw_shadow"] is True and k["loc"]["z"] == pytest.approx(cfg.VISUAL_TEXTO_ALTURA_M)
-    # as marcas vermelhas continuam, acima do painel
+    # as marcas vermelhas: acima do painel, redesenhadas no ego a cada tick (1 quadro) por
+    # REPLAY_MARCA_S de relógio (aqui, 3 s / 0,05 s por tick = 60 ticks), sem ficar no ponto do mundo
     marcas = [(t, k) for t, k in m.desenhos_k if k["color"] == (255, 64, 64)]
-    assert [t for t, _ in marcas] == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
+    assert list(dict.fromkeys(t for t, _ in marcas)) == ["T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
     for _, k in marcas:
         assert k["loc"]["z"] == pytest.approx(cfg.VISUAL_TEXTO_ALTURA_M + cfg.REPLAY_MARCA_ACIMA_M)
+        assert "life_time" not in k
+    n_t0 = sum(t.startswith("T0") for t, _ in marcas)
+    ticks_por_marca = round(cfg.REPLAY_MARCA_S / 0.05)
+    tempo_depois_do_t0 = (res["ticks"] * 0.05 * fator - res["marcas"][0]["t_s"]) / fator   # relógio
+    if tempo_depois_do_t0 > cfg.REPLAY_MARCA_S + 0.1:
+        assert abs(n_t0 - ticks_por_marca) <= 1, n_t0
+    else:                     # o replay acaba antes: até o fim
+        assert 1 < n_t0 <= ticks_por_marca
 
 
 def test_replay_sem_dados_do_painel_nao_desenha_texto_amarelo(gravacao):

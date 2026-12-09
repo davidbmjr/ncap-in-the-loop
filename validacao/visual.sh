@@ -218,6 +218,12 @@ mutante ncap/replay.py "${WORK}/replay_marca_na_altura_do_painel.py" \
     "    z = loc.z + config.VISUAL_TEXTO_ALTURA_M     # acima do painel"
 negativo_pytest "marcas do T0/impacto acima do painel (mutante: na mesma altura, uma cobre a outra)" replay_marca_na_altura_do_painel \
     "test_replay_redesenha_o_painel_a_cada_tick_no_ego" "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_marca_na_altura_do_painel.py"
+mutante ncap/replay.py "${WORK}/replay_marca_uma_vez.py" \
+    '                if m["vista"] and agora < m["ate_s"]:      # redesenhada no ego por REPLAY_MARCA_S' \
+    '                if m["vista"] and not m["no_mundo"]:      # redesenhada no ego por REPLAY_MARCA_S'
+negativo_pytest "marcas redesenhadas no ego por REPLAY_MARCA_S (mutante: uma vez só, fica para trás no mundo)" replay_marca_uma_vez \
+    "test_replay_segue_o_ego_marca_t0_e_impacto_e_termina_limpo test_replay_redesenha_o_painel_a_cada_tick_no_ego" \
+    "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_marca_uma_vez.py"
 
 echo; echo "== 4. ncap.run --visual, servidor com janela (servidor.py, medir_desempenho)"
 mutante ncap/run.py "${WORK}/run_visual_desliga.py" \

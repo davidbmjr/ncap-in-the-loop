@@ -124,6 +124,7 @@ PROTOCOLO = {"nome": "Euro NCAP TEST PROTOCOL - AEB Car-to-Car systems", "versao
 CCRS_TTC_T0_S = 4.0           # §4.1.1: T0 (início do teste) = TTC 4 s
 CCRS_VELOCIDADE_MIN_KMH = 10.0  # §8.2.2.1: CCRs AEB de 10 a 80 km/h, de 5 em 5 km/h
 CCRS_VELOCIDADE_MAX_KMH = 80.0  # §8.2.2.1
+CCRS_VELOCIDADE_PASSO_KMH = 5.0  # §8.2.2.1: "de 5 em 5 km/h"
 CCRS_TOL_VUT_KMH = (0.0, 1.0)   # §8.4.2: velocidade do VUT "+1,0 km/h" -> faixa [v, v + 1,0]
 CCRS_TOL_GVT_KMH = 1.0        # §8.4.2: velocidade do GVT ±1,0 km/h (alvo parado: |v| <= 1)
 CCRS_TOL_LATERAL_M = 0.05     # §8.4.2 e §3.3.1: CCR, 0 ± 0,05 m (eixo dianteiro do VUT x traseira do GVT)
@@ -303,3 +304,19 @@ VISUAL_VREL_MIN_M_S = 0.25    # PROPOSTA: TTC só com VrelLong < -0,25 m/s (1 LS
 REPLAY_ANTES_DO_T0_S = 1.0    # PROPOSTA: --a-partir t0 começa o replay 1 s antes do T0
 REPLAY_MARCA_ACIMA_M = 1.0    # PROPOSTA: as marcas do T0 e do impacto ficam 1 m acima do painel do replay
 REPLAY_MARCA_S = 3.0          # PROPOSTA: cada marca é redesenhada no ego por 3 s de relógio (a vida da marca antes)
+
+# --- Matriz do CCRs (Etapa 7; ncap/matriz.py) ------------------------------------------
+# As velocidades do protocolo (§8.2.2.1): de CCRS_VELOCIDADE_MIN_KMH a CCRS_VELOCIDADE_MAX_KMH,
+# de CCRS_VELOCIDADE_PASSO_KMH em CCRS_VELOCIDADE_PASSO_KMH (15 velocidades, só 100 % de sobreposição).
+MATRIZ_VELOCIDADES = tuple(float(v) for v in range(int(CCRS_VELOCIDADE_MIN_KMH), int(CCRS_VELOCIDADE_MAX_KMH) + 1,
+                                                   int(CCRS_VELOCIDADE_PASSO_KMH)))
+# PROPOSTA: as duas colunas do relatório: sem a ECU (referência: reprova em velocidade cheia) e com a
+# ECU de AEB em software no laço (passo travado)
+MATRIZ_ECUS = ("nenhuma", "software")
+# PROPOSTA: teto de relógio de um caso (o CCRs 80 com a ECU leva ~10 s); estourou -> SIGINT ao run.py
+# (a limpeza dele restaura o servidor) e o caso falha
+MATRIZ_TIMEOUT_CASO_S = 300.0
+# PROPOSTA: "limite da bancada" = inválido SÓ por estas tolerâncias (o ego anda com steer = 0, sem
+# controle lateral: a deriva passa de 0,05 m nas velocidades altas; etapa-6.md). Nunca vira aprovado.
+MATRIZ_TOLERANCIAS_DA_BANCADA = ("lateral", "guinada")
+EVIDENCIAS_ETAPA_7 = "validacao/evidencias/etapa-7"

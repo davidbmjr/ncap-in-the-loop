@@ -4,15 +4,18 @@ A captura sai de um CCRs num mundo falso com o radar, a ponte e uma ECU falsa qu
 partir de um passo: cada quadro enviado (e cada 0x0A0 gerado) vira uma linha, na ordem real
 do laço. Negativos: a ordem antiga (radar depois do 0x110), um 0x0A0 a mais e o freio que só
 aparece no 0x140 um passo depois. Precisa do radar.dbc (fora do git): sem ele, pula.
+CONFERIR_LACO_PATH aponta para mutantes (validacao/etapa-6.sh).
 """
 import copy
 from types import SimpleNamespace
 
 import pytest
 
+from carregar_ncap import carregar
 from ncap import radar as radar_mod
-from ncap.dut import conferir_laco as cl
 from ncap.dut import latencia
+
+cl = carregar("dut.conferir_laco", "CONFERIR_LACO_PATH")
 
 pytestmark = pytest.mark.skipif(not radar_mod.dbc_existe(), reason=radar_mod.mensagem_dbc_ausente())
 

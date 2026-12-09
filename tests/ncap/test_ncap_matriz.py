@@ -13,6 +13,7 @@ from carregar_ncap import carregar
 matriz = carregar("matriz", "MATRIZ_PATH")
 rel = carregar("relatorio_html", "RELATORIO_HTML_PATH")
 config = matriz.config
+cfg = carregar("config", "CONFIG_PATH")      # a cópia com mutação (matriz sem 80 km/h) só neste teste
 
 
 def tol(lat=0.02, guinada=0.3, vmin=50.1, vmax=50.9):
@@ -48,9 +49,9 @@ def json_run(veredito="reprovado", v_imp=50.49, cheia=True, lat=0.02, guinada=0.
 # --- velocidades e classificação ------------------------------------------------------------
 
 def test_velocidades_da_matriz_sao_as_do_protocolo_10_a_80_de_5_em_5():
-    assert config.MATRIZ_VELOCIDADES == tuple(float(v) for v in range(10, 81, 5))
-    assert len(config.MATRIZ_VELOCIDADES) == 15
-    assert config.MATRIZ_ECUS == ("nenhuma", "software")
+    assert cfg.MATRIZ_VELOCIDADES == tuple(float(v) for v in range(10, 81, 5))
+    assert len(cfg.MATRIZ_VELOCIDADES) == 15
+    assert cfg.MATRIZ_ECUS == ("nenhuma", "software")
 
 
 @pytest.mark.parametrize("ecu,r,rc,esperado", [

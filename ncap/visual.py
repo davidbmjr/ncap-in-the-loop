@@ -4,7 +4,9 @@ Só para OLHAR: nada daqui muda a simulação (o teste do visual.sh compara V_im
 com e sem --visual). O que aparece na tela vem do PRÓPRIO CAN, o que a ECU vai ver:
   - velocidade do ego: 0x110 (VehicleSpeed) no barramento do veículo (vcan0);
   - DistLong e VrelLong do objeto mais perto: 0x60A/0x60B no barramento do radar (vcan2);
-  - TTC = DistLong / -VrelLong (só com o objeto se aproximando).
+  - TTC = DistLong / -VrelLong (só com o objeto se aproximando);
+  - só com a ECU no laço (--ecu software|externa, Etapa 6): o que ela pede no 0x0A0
+    (AEB_Stage, AEB_DecelRequest e AEB_BrakeRequest). Sem a ECU, o texto é o de antes.
 
 O Painel abre sockets próprios nos dois barramentos: o SocketCAN entrega os quadros que a
 ponte e o radar enviam (por outros sockets) a todos os sockets da interface. Um quadro sai
@@ -22,7 +24,9 @@ from ncap import config
 from ncap import radar as radar_mod
 
 ID_VELOCIDADE = 0x110
+ID_PEDIDO_AEB = 0x0A0
 FILTRO_VEICULO = [{"can_id": ID_VELOCIDADE, "can_mask": 0x7FF}]
+FILTRO_ECU = [{"can_id": ID_PEDIDO_AEB, "can_mask": 0x7FF}]
 FILTRO_RADAR = [{"can_id": radar_mod.ID_STATUS, "can_mask": 0x7FF},
                 {"can_id": radar_mod.ID_GERAL, "can_mask": 0x7FF}]
 
@@ -42,9 +46,11 @@ def _num(v, fmt):
 class Painel:
     """O que a ECU vai ver, decodificado do CAN a cada passo."""
 
-    def __init__(self, bus_veiculo, bus_radar, db_veiculo=None, db_radar=None):
+    def __init__(self, bus_veiculo, bus_radar, db_veiculo=None, db_radar=None, ecu=False, db_dut=None):
+        self.ecu = ecu
         self.buses = []
-        for bus, filtro in ((bus_veiculo, FILTRO_VEICULO), (bus_radar, FILTRO_RADAR)):
+        filtro_veiculo = FILTRO_VEICULO + FILTRO_ECU if ecu else FILTRO_VEICULO
+        for bus, filtro in ((bus_veiculo, filtro_veiculo), (bus_radar, FILTRO_RADAR)):
             if bus is None:
                 continue
             if hasattr(bus, "set_filters"):
@@ -58,6 +64,11 @@ class Painel:
         self._lista, self._esperados = None, 0
         self.quadros = {ID_VELOCIDADE: 0, radar_mod.ID_STATUS: 0, radar_mod.ID_GERAL: 0}
         self.listas = 0
+        self.pedido = None           # (AEB_Stage, AEB_DecelRequest, AEB_BrakeRequest) do último 0x0A0
+        self.db_dut = None
+        if ecu:
+            self.db_dut = db_dut or cantools.database.load_file(config.DBC_DUT, strict=True)
+            self.quadros[ID_PEDIDO_AEB] = 0
 
     def processar(self, msg):
         fid = msg.arbitration_id
@@ -73,6 +84,9 @@ class Painel:
             self._lista.append((d["Obj_DistLong"], d["Obj_DistLat"], d["Obj_VrelLong"]))
             if len(self._lista) >= self._esperados:
                 self._fechar()
+        elif fid == ID_PEDIDO_AEB and self.ecu:
+            d = self.db_dut.decode_message(fid, bytes(msg.data), decode_choices=False)
+            self.pedido = (int(d["AEB_Stage"]), d["AEB_DecelRequest"], bool(d["AEB_BrakeRequest"]))
         else:
             return
         self.quadros[fid] += 1
@@ -98,12 +112,26 @@ class Painel:
     def leitura(self):
         o = self.mais_perto()
         dist, vrel = (o[0], o[2]) if o else (None, None)
-        return {"v_kmh": self.v_kmh, "dist_long_m": dist, "vrel_long_m_s": vrel, "ttc_s": ttc_s(dist, vrel)}
+        l = {"v_kmh": self.v_kmh, "dist_long_m": dist, "vrel_long_m_s": vrel, "ttc_s": ttc_s(dist, vrel)}
+        if self.ecu:
+            l["aeb"] = None if self.pedido is None else dict(zip(("estagio", "decel_m_s2", "freio"), self.pedido))
+        return l
 
     def texto(self):
         l = self.leitura()
-        return "ego %s km/h | DistLong %s m | TTC %s s" % (
+        t = "ego %s km/h | DistLong %s m | TTC %s s" % (
             _num(l["v_kmh"], "%.1f"), _num(l["dist_long_m"], "%.1f"), _num(l["ttc_s"], "%.2f"))
+        if self.ecu:
+            t += " | " + texto_aeb(self.pedido)
+        return t
+
+
+def texto_aeb(pedido):
+    """O 0x0A0 no painel: "AEB —" antes do 1º; "AEB estágio 3, 4,0 m/s2, FREIO" com o pedido."""
+    if pedido is None:
+        return "AEB —"
+    estagio, decel, freio = pedido
+    return "AEB estágio %d, %s m/s2%s" % (estagio, _num(decel, "%.1f"), ", FREIO" if freio else "")
 
 
 def camera_atras(x, y, z, yaw_graus, atras=None, acima=None, pitch=None):

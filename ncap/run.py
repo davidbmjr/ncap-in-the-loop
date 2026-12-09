@@ -333,7 +333,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         if op.visual:              # fora do tempo medido; não muda a simulação
             buses_painel = buses_painel or getattr(op, "buses_painel", None) or {}
             painel = visual_mod.Painel(buses_painel.get("veiculo"),
-                                       None if op.sem_radar else buses_painel.get("radar"))
+                                       None if op.sem_radar else buses_painel.get("radar"),
+                                       ecu=malha is not None)    # a linha do 0x0A0 só com a ECU
             vis = visual_mod.Visual(world, ego, painel, carla, log=log)
             vis.seguir()
 

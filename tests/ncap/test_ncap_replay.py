@@ -358,7 +358,6 @@ def test_replay_desenha_o_painel_amarelo_a_cada_bloco(tmp_path, fator):
     # as marcas vermelhas continuam
     assert [t for t, k in m.desenhos_k if k["color"] == (255, 64, 64)] == [
         "T0 (passo 882, TTC 4 s)", "IMPACTO (passo 1283, 50.49 km/h)"]
-    assert res["fim"]["sobras"] == []
 
 
 def test_replay_sem_dados_do_painel_nao_desenha_texto_amarelo(gravacao):

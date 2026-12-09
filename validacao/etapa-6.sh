@@ -260,7 +260,7 @@ negativo_pytest "tabela pela faixa crível (mutante: pelo MFDD)" mf_pelo_mfdd \
 mutante ncap/medir_frenagem.py "${WORK}/mf_sem_conferencia.py" \
     '            "ok": rc == 0 and obtida is not None and lim[0] <= obtida <= lim[1]}' '            "ok": rc == 0}'
 negativo_pytest "conferência da tabela a ± 15 % (mutante: aceita qualquer desaceleração)" mf_sem_conferencia \
-    "test_conferencia_fora_da_tolerancia_pede_decisao" \
+    "test_conferencia_fora_da_tolerancia_pede_decisao test_pedido_parcial_fora_do_alcance_e_so_informativo" \
     tests/ncap/test_ncap_medir_frenagem.py MEDIR_FRENAGEM_PATH="${WORK}/mf_sem_conferencia.py"
 mutante ncap/ccrs.py "${WORK}/ccrs_sempre_resiste.py" \
     '            "resiste": gap_final > extra}' '            "resiste": True}'
@@ -269,7 +269,8 @@ negativo_pytest "robustez da parada ao artefato (mutante: sempre resiste)" ccrs_
 mutante ncap/frenagem.py "${WORK}/frenagem_k80.py" \
     '        k80 = next(k for k in range(k0, len(v)) if v[k] <= 0.8 * v0)' '        k80 = k0'
 negativo_pytest "MFDD entre 0,8 v0 e 0,1 v0 (mutante: desde o início da frenagem, com a subida do freio)" frenagem_k80 \
-    "test_mede_a_desaceleracao_da_massa_pontual test_run_frenagem_mede_e_descreve" "${T_FREN}" FRENAGEM_PATH="${WORK}/frenagem_k80.py"
+    "test_mede_a_desaceleracao_da_massa_pontual test_run_frenagem_mede_e_descreve test_faixa_crivel_ignora_o_artefato_abaixo_de_25_kmh" \
+    "${T_FREN}" FRENAGEM_PATH="${WORK}/frenagem_k80.py"
 
 echo; echo "== 6. painel do --visual e do replay: o 0x0A0 só com a ECU (sem ela, o texto de antes)"
 esperar "painel e replay (com e sem a ECU; o replay refaz o texto desenhado)" \
@@ -398,7 +399,7 @@ PYEOF
     FRE="${EVID}/frenagem"; rm -rf "${FRE}"; mkdir -p "${FRE}"
     timeout 1200 "${PY}" -m ncap.medir_frenagem --saida "${FRE}" > "${FRE}/terminal.txt" 2>&1
     RC_F=$?; cat "${FRE}/resumo.txt" 2>/dev/null | sed 's/^/  /'
-    esperar "medir_frenagem: matriz completa, tabela válida e DECEL_MAX >= DECEL_MAX_MINIMA (rc=${RC_F}; 5 = DECIDIR)" test "${RC_F}" -eq 0
+    esperar "medir_frenagem: matriz completa, tabela válida, DECEL_MAX >= DECEL_MAX_MINIMA e conferida a 7 m/s² ± 15 % (rc=${RC_F}; 5 = DECIDIR)" test "${RC_F}" -eq 0
 
     pytest_carla() { "${PY}" -B -m pytest -p no:cacheprovider -m carla "${T_MALHA_CARLA}" -v -s -rs > "${EVID}/pytest_carla.txt" 2>&1; }
     esperar "pytest -m carla: CCRs 50 com a ECU (evita ou reduz, atraso 0), --ecu externa sem ECU = 13, frenagem = DECEL_MAX_CARLA ± tol" pytest_carla
@@ -423,6 +424,10 @@ imp = c.get("impacto") or {}
 print("  %s, V_impact %s, 1º pedido no passo %s, atraso %s, duplicados %d" % (
     c["veredito"], imp.get("v_impacto_kmh"), e["freio"]["primeiro_pedido_passo"], e["freio"]["atraso_passos"],
     e["ecos_duplicados"]))
+pa = c.get("parada")
+if pa:   # informativo: o "aprovado" contra o artefato do freio do CARLA abaixo de 20 km/h
+    print("  parou a %.2f m do alvo; extra de um carro real abaixo de %.0f km/h: %.2f m -> %s" % (
+        pa["gap_final_m"], pa["limite_kmh"], pa["extra_m"], "resiste ao artefato" if pa["resiste"] else "OTIMISTA"))
 ok = (c["veredito"] == "aprovado" or (c["veredito"] == "reprovado" and not c.get("impacto_velocidade_cheia"))) \
     and e["freio"]["atraso_passos"] == 0 and e["sem_resposta"] is None and e["ecos_duplicados"] == 0
 sys.exit(0 if ok else 1)

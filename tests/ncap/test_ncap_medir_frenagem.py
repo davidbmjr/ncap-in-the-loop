@@ -35,8 +35,8 @@ def rodar_falso(decel_por_pedal, rc_por_ponto=None, fora_da_matriz=None):
 def test_matriz_completa_propoe_a_tabela_a_50_kmh(tmp_path):
     rodar, chamadas = rodar_falso(lambda b: 8.5 * b)
     rc = mf.main(["--saida", str(tmp_path)], rodar=rodar)
-    # a matriz e mais 1: a conferência da tabela
-    assert rc == 0 and len(chamadas) == len(mf.config.FRENAGEM_MATRIZ) + 1
+    # a matriz e mais 2: a conferência da tabela e o pedido parcial (informativo)
+    assert rc == 0 and len(chamadas) == len(mf.config.FRENAGEM_MATRIZ) + 2
     assert all("--sem-ponte" in a and "--sem-radar" in a and "frenagem" in a for a in chamadas)
     r = json.loads((tmp_path / "resumo.json").read_text(encoding="utf-8"))
     # da faixa crível, não do MFDD (que o falso põe 1,2x acima)
@@ -44,17 +44,21 @@ def test_matriz_completa_propoe_a_tabela_a_50_kmh(tmp_path):
                                        [0.5, 4.25], [0.75, 6.375], [1.0, 8.5]]
     assert r["proposta"]["decel_max_carla"] == 8.5 and r["proposta"]["valida"]
     cf = r["conferencia"]
-    pedal = mf.config.AEB_DECEL_PARCIAL / 8.5
-    assert cf["pedal"] == pytest.approx(pedal, abs=1e-3) and cf["ok"]
-    assert chamadas[-1][chamadas[-1].index("--freio") + 1] == "%.4f" % cf["pedal"]
+    assert cf["pedido_m_s2"] == mf.config.FRENAGEM_CONFERENCIA_DECEL == 7.0
+    assert cf["pedal"] == pytest.approx(7.0 / 8.5, abs=1e-3) and cf["ok"]
+    assert chamadas[-2][chamadas[-2].index("--freio") + 1] == "%.4f" % cf["pedal"]
+    pi = r["parcial_informativo"]
+    assert pi["pedido_m_s2"] == mf.config.AEB_DECEL_PARCIAL
+    assert pi["pedal"] == pytest.approx(4.0 / 8.5, abs=1e-3)
+    assert chamadas[-1][chamadas[-1].index("--freio") + 1] == "%.4f" % pi["pedal"]
     txt = (tmp_path / "resumo.txt").read_text(encoding="utf-8")
     assert "DECEL_MAX_CARLA = 8.50" in txt and "não aplicada ao config.py" in txt
     assert "máquina (início)" in txt and "faixa crível" in txt and "artefato" in txt
-    assert "conferência da tabela" in txt
+    assert "conferência da tabela" in txt and "pedido parcial da ECU (informativo)" in txt
 
 
 def test_conferencia_fora_da_tolerancia_pede_decisao(tmp_path):
-    """O pedal da tabela para 4 m/s² dá 5 m/s² (25 % acima; tolerância 15 %) -> 5."""
+    """O pedal da tabela para 7 m/s² dá 5 m/s² (29 % abaixo; tolerância 15 %) -> 5."""
     rodar, _ = rodar_falso(lambda b: 8.5 * b, fora_da_matriz=lambda b: 5.0)
     assert mf.main(["--saida", str(tmp_path)], rodar=rodar) == mf.DECIDIR
     r = json.loads((tmp_path / "resumo.json").read_text(encoding="utf-8"))
@@ -62,8 +66,20 @@ def test_conferencia_fora_da_tolerancia_pede_decisao(tmp_path):
 
 
 def test_conferencia_dentro_da_tolerancia(tmp_path):
-    rodar, _ = rodar_falso(lambda b: 8.5 * b, fora_da_matriz=lambda b: 4.5)    # +12,5 %
+    rodar, _ = rodar_falso(lambda b: 8.5 * b, fora_da_matriz=lambda b: 7.8)    # +11 %
     assert mf.main(["--saida", str(tmp_path)], rodar=rodar) == 0
+
+
+def test_pedido_parcial_fora_do_alcance_e_so_informativo(tmp_path):
+    """Como no CARLA: o pedido de 4 m/s² sai a 5,34 (+33 %, piso do acelerador zero). O
+    resultado não muda (rc 0), mas o relatório mostra o otimismo."""
+    rodar, _ = rodar_falso(lambda b: 8.5 * b, fora_da_matriz=lambda b: 5.34 if b < 0.6 else 7.2)
+    assert mf.main(["--saida", str(tmp_path)], rodar=rodar) == 0
+    r = json.loads((tmp_path / "resumo.json").read_text(encoding="utf-8"))
+    assert r["conferencia"]["ok"] and r["parcial_informativo"]["ok"] is False
+    assert r["parcial_informativo"]["obtida_m_s2"] == 5.34
+    txt = (tmp_path / "resumo.txt").read_text(encoding="utf-8")
+    assert "+33.5 %" in txt and "otimista" in txt
 
 
 def test_tabela_que_satura_pede_decisao(tmp_path):
@@ -95,4 +111,4 @@ def test_recusa_do_run_interrompe_a_matriz(tmp_path):
 def test_matriz_pela_linha_de_comando(tmp_path):
     rodar, chamadas = rodar_falso(lambda b: 8.0 * b)
     assert mf.main(["--saida", str(tmp_path), "--matriz", "50:0.5,50:1"], rodar=rodar) == 0
-    assert len(chamadas) == 3          # os 2 pontos e a conferência
+    assert len(chamadas) == 4          # os 2 pontos, a conferência e o parcial informativo

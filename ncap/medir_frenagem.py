@@ -12,9 +12,11 @@ validacao/evidencias/etapa-6/frenagem/ um JSON por execução, o resumo.json e o
   - a PROPOSTA de tabela (pedal, faixa crível) a 50 km/h e a DECEL_MAX_CARLA (a do pedal 1 a
     50 km/h). A tabela tem que crescer no pedal e na desaceleração (arbitragem.validar_tabela);
   - o aviso se a DECEL_MAX_CARLA ficar abaixo de DECEL_MAX_MINIMA (rever os TTCs da Etapa 5);
-  - a conferência da tabela proposta: o pedal que ela dá para o AEB_DECEL_PARCIAL, a
-    FRENAGEM_CONFERENCIA_KMH, tem que produzir essa desaceleração (faixa crível) a
-    ± FRENAGEM_CONFERENCIA_TOL_REL.
+  - a conferência da tabela proposta: o pedal que ela dá para FRENAGEM_CONFERENCIA_DECEL (7 m/s²),
+    a FRENAGEM_CONFERENCIA_KMH, tem que produzir essa desaceleração (faixa crível) a
+    ± FRENAGEM_CONFERENCIA_TOL_REL;
+  - o mesmo para o AEB_DECEL_PARCIAL (4 m/s²), só como informação: no CARLA ele fica abaixo do
+    piso do acelerador zero (~4,7 m/s²) e sai mais forte que o pedido (otimista).
 O config.py não é alterado: a decisão é de quem lê o resumo.
 
 Medições que decidem: num servidor recém-iniciado e na tomada (CLAUDE.md).
@@ -97,6 +99,13 @@ def texto_resumo(resumo):
         linhas.append("  ATENÇÃO: DECEL_MAX_CARLA < %.1f m/s² (DECEL_MAX_MINIMA): rever os TTCs da Etapa 5 antes "
                       "de seguir" % pr["decel_max_minima"])
     cf = resumo.get("conferencia")
+    pi = resumo.get("parcial_informativo")
+    if pi:
+        linhas.append("pedido parcial da ECU (informativo): %.2f m/s² -> pedal %.4f -> faixa crível %s m/s²%s" % (
+            pi["pedido_m_s2"], pi["pedal"], "%.2f" % pi["obtida_m_s2"] if pi["obtida_m_s2"] is not None else "?",
+            " (%+.1f %%%s)" % (100 * pi["desvio_rel"], "" if pi["ok"] else
+                               ": abaixo do piso do acelerador zero, o CARLA freia mais que o pedido (otimista)")
+            if pi["desvio_rel"] is not None else ""))
     if cf:
         linhas.append("conferência da tabela: pedido %.2f m/s² a %.0f km/h -> pedal %.4f -> faixa crível %s m/s² "
                       "(limites %.2f a %.2f): %s" % (
@@ -150,7 +159,8 @@ def main(argv=None, rodar=None):
     elif not pr["valida"] or pr["decel_max_carla"] is None or pr["abaixo_do_minimo"]:
         resumo["resultado"], codigo = "PARAR E DECIDIR (tabela inválida ou desaceleração abaixo do mínimo)", DECIDIR
     else:
-        resumo["conferencia"] = cf = conferir(pr["tabela"], op.saida, rodar)
+        resumo["conferencia"] = cf = conferir(pr["tabela"], op.saida, rodar, config.FRENAGEM_CONFERENCIA_DECEL)
+        resumo["parcial_informativo"] = conferir(pr["tabela"], op.saida, rodar, config.AEB_DECEL_PARCIAL)
         if cf["ok"]:
             resumo["resultado"], codigo = "matriz completa; proposta válida e conferida", 0
         else:
@@ -160,9 +170,8 @@ def main(argv=None, rodar=None):
     return codigo
 
 
-def conferir(tabela, saida, rodar):
-    """Pede o AEB_DECEL_PARCIAL pela tabela proposta e mede a faixa crível obtida."""
-    pedido = config.AEB_DECEL_PARCIAL
+def conferir(tabela, saida, rodar, pedido):
+    """Pede `pedido` (m/s²) pela tabela proposta e mede a faixa crível obtida."""
     v = config.FRENAGEM_CONFERENCIA_KMH
     pedal = round(arbitragem.freio_do_pedido(pedido, [tuple(p) for p in tabela]), 4)
     arq = os.path.join(saida, "conferencia_%02.0fkmh_%.2fms2.json" % (v, pedido))
@@ -179,6 +188,7 @@ def conferir(tabela, saida, rodar):
     lim = (pedido * (1 - tol), pedido * (1 + tol))
     return {"pedido_m_s2": pedido, "velocidade_kmh": v, "pedal": pedal, "rc": rc, "json": arq,
             "obtida_m_s2": obtida, "tol_rel": tol, "limites": list(lim),
+            "desvio_rel": (obtida - pedido) / pedido if obtida is not None else None,
             "ok": rc == 0 and obtida is not None and lim[0] <= obtida <= lim[1]}
 
 

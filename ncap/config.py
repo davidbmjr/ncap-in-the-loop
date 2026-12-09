@@ -226,6 +226,29 @@ AEB_MEDIANA_ACEL = 5          # PROPOSTA: amostras válidas do LongAccel na medi
 AEB_STATUS_A_CADA = 10        # PROPOSTA: um 0x0A1 a cada 10 quadros 0x110 (100 ms, o ciclo do DBC)
 EVIDENCIAS_ETAPA_5 = "validacao/evidencias/etapa-5"
 
+# --- Malha fechada (Etapa 6): a ECU no laço do run.py ------------------------------------
+# Dois conceitos SEPARADOS (plano da Etapa 6, item 3):
+#  - timeout de falha da ECU (abaixo): só detecta uma ECU morta ou travada no modo do veredito
+#    (passo travado). Ali o relógio não muda o resultado, então a margem é grande;
+#  - orçamento de tempo real: é a distribuição da espera pelo 0x0A0 medida no laço, separada do
+#    tick e da ponte (relatório do run.py e D1 do medir_desempenho). Não é este valor.
+# PROPOSTA: 3 ciclos do 0x110 (30 ms), como os "3 ciclos" propostos para os testes INT; ~10x o
+# pior máximo da latência da ECU medido na Etapa 5 (3,2 ms; p99 0,64-0,99 ms). A espera vem
+# ANTES do tick: os picos do world.tick() (9,24 ms) não somam a ela.
+ECU_TIMEOUT_S = 0.030
+ECU_PRONTA_TIMEOUT_S = 15.0   # PROPOSTA: a ECU filha tem que dizer "ECU pronta" neste tempo (carrega os DBCs)
+# PROPOSTA: antes de começar, nenhum 0x0A0 pode aparecer no barramento por 100 ms (10 ciclos do
+# 0x110): uma ECU esquecida de outra execução responderia junto e contaminaria o teste.
+ECU_SILENCIO_S = 0.100
+# Conversão do pedido de desaceleração (0x0A0) em pedal de freio: pontos (pedal, m/s²) da
+# frenagem do ego no CARLA (python -m ncap.medir_frenagem). A desaceleração do pedal 1 é a
+# DECEL_MAX_CARLA. PROPOSTA PROVISÓRIA, linear com 8 m/s² (o suposto da Etapa 5): ainda NÃO
+# medida; troca pela medição do validacao/evidencias/etapa-6/frenagem/.
+FREIO_DECEL_TABELA = ((0.0, 0.0), (1.0, 8.0))
+DECEL_MAX_CARLA = FREIO_DECEL_TABELA[-1][1]   # PROPOSTA: a do pedal 1 (medida, ver acima)
+DECEL_MAX_MINIMA = 6.0        # PROPOSTA: abaixo disto, os TTCs da Etapa 5 têm que ser revistos (para e mostra)
+EVIDENCIAS_ETAPA_6 = "validacao/evidencias/etapa-6"
+
 # --- Validação visual (feat/gravacao-replay; fora do ROADMAP) ------------------------
 # --gravar ARQ: um nome sem diretório vai para esta pasta (fora do git, como todas as
 # evidências: a gravação é binária e se refaz rodando o run.py de novo). O caminho passado

@@ -90,10 +90,12 @@ def test_estado_chama_o_ps_com_o_pid_do_binario():
 # --- feat/gravacao-replay: servidor com janela (UP_NCAP_JANELA=1) ---------------------------
 
 def test_com_janela_esperada_nao_avisa_mas_o_resto_continua():
+    # (a qualidade continua conferida com a janela esperada; o mutante de qualidade do
+    # etapa-1.sh espera falhar SÓ no test_qualidade_epic_ou_padrao, então aqui só a porta)
     linha = BIN.replace("-RenderOffScreen ", "")
     assert servidor.avisos([linha], janela_esperada=True) == []
-    epic = linha.replace("Low", "Epic")
-    assert servidor.avisos([epic], janela_esperada=True) == ["servidor com -quality-level=Epic (esperado Low)"]
+    assert servidor.avisos([linha + " -carla-rpc-port=2000"], porta=2002, janela_esperada=True) == [
+        "servidor na porta 2000, cliente na 2002"]
 
 
 def test_com_janela_pela_linha_do_binario():

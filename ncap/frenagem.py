@@ -12,6 +12,10 @@ Resultado (avaliar):
   - MFDD (UNECE R13-H, "mean fully developed deceleration"): (vb² - ve²) / (2 (se - sb)), com
     vb = 0,8 v0 e ve = 0,1 v0 e as distâncias percorridas até esses pontos. É a que vira a
     DECEL_MAX_CARLA com o pedal 1: fica fora a subida do freio, que entra à parte;
+  - a desaceleração na faixa crível (decel_faixa_m_s2): a mesma conta, de 0,8 v0 até
+    FRENAGEM_FAIXA_FIM_KMH (25 km/h). É ela que vira a FREIO_DECEL_TABELA e a DECEL_MAX_CARLA:
+    abaixo de ~20 km/h o CARLA freia a 20-26 m/s² (artefato), e o MFDD (até 0,1 v0) inclui
+    essa cauda. None se 0,8 v0 não passar de 25 km/h;
   - a média entre 90 % e 10 % de v0 (pelo tempo; informativa, inclui parte da subida);
   - o pico (média móvel de 100 ms), a distância e o tempo de parada;
   - a subida: o tempo até a desaceleração passar de metade da MFDD (a malha da Etapa 5
@@ -86,12 +90,18 @@ class CenarioFrenagem:
         k10 = next(k for k in range(k0, len(v)) if v[k] <= 0.1 * v0)
         media = 0.8 * v0 / ((k10 - k90) * self.dt) if k10 > k90 else float("nan")
         mfdd = (v[k80] ** 2 - v[k10] ** 2) / (2 * (s[k10] - s[k80])) if s[k10] > s[k80] else float("nan")
+        faixa = None
+        v_fim_faixa = config.FRENAGEM_FAIXA_FIM_KMH / KMH_POR_M_S
+        if 0.8 * v0 > v_fim_faixa:
+            kf = next(k for k in range(k80, len(v)) if v[k] <= v_fim_faixa)
+            if s[kf] > s[k80]:
+                faixa = (v[k80] ** 2 - v[kf] ** 2) / (2 * (s[kf] - s[k80]))
         janela = max(1, int(round(0.1 / self.dt)))
         inst = [(v[k - janela] - v[k]) / (janela * self.dt) for k in range(k0 + janela, len(v))]
         subida = next((k * self.dt for k, a in enumerate(
             (v[k - 1] - v[k]) / self.dt for k in range(k0 + 1, len(v))) if a >= 0.5 * mfdd), None)
         r.update(ok=True, motivo=None, passo_inicio_freio=self.amostras[k0][0] + 1, v_inicio_kmh=v0 * KMH_POR_M_S,
-                 mfdd_m_s2=mfdd, decel_media_90_10_m_s2=media, decel_pico_100ms_m_s2=max(inst) if inst else None,
+                 mfdd_m_s2=mfdd, decel_faixa_m_s2=faixa, decel_media_90_10_m_s2=media, decel_pico_100ms_m_s2=max(inst) if inst else None,
                  distancia_parada_m=s[-1], tempo_parada_s=(len(v) - 1 - k0) * self.dt,
                  subida_ate_metade_s=None if subida is None else subida + self.dt)
         return r

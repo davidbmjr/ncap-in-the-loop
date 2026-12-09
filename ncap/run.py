@@ -606,9 +606,11 @@ def descrever(r):
     f = r.get("frenagem")
     if f:
         if f["ok"]:
-            linha += (" | frenagem %.0f km/h, pedal %.2f: MFDD %.2f m/s² (90-10 %%: %.2f), pico %.2f m/s², "
-                      "parada em %.1f m e %.2f s, subida até a metade %.2f s" % (
-                          f["velocidade_kmh"], f["freio"], f["mfdd_m_s2"], f["decel_media_90_10_m_s2"],
+            faixa = f.get("decel_faixa_m_s2")
+            linha += (" | frenagem %.0f km/h, pedal %.2f: faixa crível %s m/s², MFDD %.2f (informativo; "
+                      "90-10 %%: %.2f), pico %.2f m/s², parada em %.1f m e %.2f s, subida até a metade %.2f s" % (
+                          f["velocidade_kmh"], f["freio"], "%.2f" % faixa if faixa is not None else "—",
+                          f["mfdd_m_s2"], f["decel_media_90_10_m_s2"],
                           f["decel_pico_100ms_m_s2"],
                           f["distancia_parada_m"], f["tempo_parada_s"], f["subida_ate_metade_s"] or float("nan")))
         else:
@@ -655,6 +657,12 @@ def descrever_ccrs(c):
             ", velocidade cheia" if c["impacto_velocidade_cheia"] else "")
     else:
         texto += ", sem impacto (fim: %s)" % c["fim"]
+    pa = c.get("parada")
+    if pa:
+        texto += (", parou a %.2f m do alvo (abaixo de %.0f km/h: CARLA %.2f m, carro real a %.0f m/s² %.2f m; "
+                  "extra %.2f m: %s)" % (pa["gap_final_m"], pa["limite_kmh"], pa["distancia_carla_m"],
+                                          pa["decel_carro_real_m_s2"], pa["distancia_carro_real_m"], pa["extra_m"],
+                                          "resiste ao artefato" if pa["resiste"] else "OTIMISTA"))
     if c["motivos"]:
         texto += " | motivos: " + "; ".join(c["motivos"])
     return texto

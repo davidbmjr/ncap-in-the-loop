@@ -53,6 +53,11 @@ def test_mede_a_desaceleracao_da_massa_pontual(v_kmh, pedal):
     assert r["ok"] and r["fim"] == "parou"
     assert r["v_inicio_kmh"] == pytest.approx(v_kmh, abs=3.0)      # o PI passa um pouco na massa falsa
     assert r["mfdd_m_s2"] == pytest.approx(DECEL * pedal, rel=0.02)
+    # faixa crível (0,8 v0 até 25 km/h): só existe se 0,8 v0 > 25 km/h
+    if 0.8 * r["v_inicio_kmh"] > run.config.FRENAGEM_FAIXA_FIM_KMH:
+        assert r["decel_faixa_m_s2"] == pytest.approx(DECEL * pedal, rel=0.02)
+    else:
+        assert r["decel_faixa_m_s2"] is None
     # a média 90-10 % pelo tempo inclui parte da subida: fica abaixo, mais ainda a 20 km/h
     assert DECEL * pedal * 0.9 < r["decel_media_90_10_m_s2"] <= r["mfdd_m_s2"] + 0.01
     assert r["decel_pico_100ms_m_s2"] == pytest.approx(DECEL * pedal, rel=0.03)
@@ -69,6 +74,25 @@ def test_o_freio_comeca_depois_de_segurar_a_velocidade():
     primeiro = next(k for k, ctl in enumerate(controles) if ctl == (0.0, 1.0))
     assert primeiro - 5 == int(round(run.config.FRENAGEM_SEGURAR_S / PASSO)) - 1
     assert all(ctl[1] == 1.0 and ctl[0] == 0.0 for ctl in controles[primeiro:])
+
+
+def test_faixa_crivel_ignora_o_artefato_abaixo_de_25_kmh():
+    """Massa que freia 8 m/s² acima de 20 km/h e 25 m/s² abaixo (o artefato do CARLA): o MFDD
+    sobe, a faixa crível continua 8."""
+    c = frenagem.CenarioFrenagem(50.0, 1.0, PASSO)
+    v, x = 0.0, 0.0
+    ctl = c.passo(0.0)
+    for i in range(frenagem.teto_passos(50.0, 1.0, PASSO)):
+        acel, freio = ctl
+        a = -(25.0 if v * 3.6 < 20.0 else 8.0) * freio + 3.0 * acel
+        v = max(0.0, v + a * PASSO)
+        x += v * PASSO
+        ctl = c.passo(v * 3.6)
+        if c.registrar(i, v * 3.6, SimpleNamespace(x=x, y=0.0, z=0.0)):
+            break
+    r = c.avaliar()
+    assert r["decel_faixa_m_s2"] == pytest.approx(8.0, rel=0.03)
+    assert r["mfdd_m_s2"] > 9.0
 
 
 def test_sem_parar_nao_ha_medida():
@@ -123,8 +147,9 @@ def test_run_frenagem_mede_e_descreve():
     f = r["frenagem"]
     assert f["ok"] and r["veredito"] == "ok" and run.codigo_de_saida(r) == 0
     assert f["mfdd_m_s2"] == pytest.approx(DECEL * 0.75, rel=0.02)
+    assert f["decel_faixa_m_s2"] == pytest.approx(DECEL * 0.75, rel=0.02)
     assert r["passos"] == len(f["serie_v_kmh"])
-    assert "frenagem 50 km/h, pedal 0.75" in run.descrever(r)
+    assert "frenagem 50 km/h, pedal 0.75: faixa crível" in run.descrever(r)
     assert m.aplicadas[-1] == (False, None, False)
 
 

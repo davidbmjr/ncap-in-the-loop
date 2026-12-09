@@ -244,9 +244,28 @@ mutante ncap/estatisticas.py "${WORK}/estat_culpa_espera.py" \
 negativo_pytest "estouro atribuído à parcela dominante (mutante: culpa sempre a espera pela ECU)" estat_culpa \
     "test_parcelas_separa_tick_espera_ponte_radar_e_resto" "${T_ESTAT}" ESTAT_PATH="${WORK}/estat_culpa_espera.py"
 
-echo; echo "== 5. frenagem (mundo falso): MFDD do UNECE R13-H"
-esperar "cenário de frenagem e medir_frenagem (massa pontual)" \
-    pytest_com "${T_FREN} tests/ncap/test_ncap_medir_frenagem.py" frenagem
+echo; echo "== 5. frenagem (mundo falso): faixa crível (0,8 v0 até 25 km/h), MFDD do UNECE R13-H informativo"
+esperar "cenário de frenagem, medir_frenagem (massa pontual) e robustez da parada do CCRs" \
+    pytest_com "${T_FREN} tests/ncap/test_ncap_medir_frenagem.py tests/ncap/test_ncap_ccrs.py" frenagem
+mutante ncap/frenagem.py "${WORK}/frenagem_faixa_ate_10.py" \
+    '            kf = next(k for k in range(k80, len(v)) if v[k] <= v_fim_faixa)' '            kf = k10'
+negativo_pytest "faixa crível termina em 25 km/h (mutante: vai até 0,1 v0, com o artefato)" frenagem_faixa \
+    "test_faixa_crivel_ignora_o_artefato_abaixo_de_25_kmh" "${T_FREN}" FRENAGEM_PATH="${WORK}/frenagem_faixa_ate_10.py"
+mutante ncap/medir_frenagem.py "${WORK}/mf_pelo_mfdd.py" \
+    '    pontos = sorted((r["freio"], r["decel_faixa_m_s2"]) for r in resultados' \
+    '    pontos = sorted((r["freio"], r["mfdd_m_s2"]) for r in resultados'
+negativo_pytest "tabela pela faixa crível (mutante: pelo MFDD)" mf_pelo_mfdd \
+    "test_matriz_completa_propoe_a_tabela_a_50_kmh test_desaceleracao_abaixo_do_minimo_pede_decisao test_matriz_pela_linha_de_comando" \
+    tests/ncap/test_ncap_medir_frenagem.py MEDIR_FRENAGEM_PATH="${WORK}/mf_pelo_mfdd.py"
+mutante ncap/medir_frenagem.py "${WORK}/mf_sem_conferencia.py" \
+    '            "ok": rc == 0 and obtida is not None and lim[0] <= obtida <= lim[1]}' '            "ok": rc == 0}'
+negativo_pytest "conferência da tabela a ± 15 % (mutante: aceita qualquer desaceleração)" mf_sem_conferencia \
+    "test_conferencia_fora_da_tolerancia_pede_decisao" \
+    tests/ncap/test_ncap_medir_frenagem.py MEDIR_FRENAGEM_PATH="${WORK}/mf_sem_conferencia.py"
+mutante ncap/ccrs.py "${WORK}/ccrs_sempre_resiste.py" \
+    '            "resiste": gap_final > extra}' '            "resiste": True}'
+negativo_pytest "robustez da parada ao artefato (mutante: sempre resiste)" ccrs_sempre_resiste \
+    "test_robustez_parada_compara_com_um_carro_real" tests/ncap/test_ncap_ccrs.py CCRS_PATH="${WORK}/ccrs_sempre_resiste.py"
 mutante ncap/frenagem.py "${WORK}/frenagem_k80.py" \
     '        k80 = next(k for k in range(k0, len(v)) if v[k] <= 0.8 * v0)' '        k80 = k0'
 negativo_pytest "MFDD entre 0,8 v0 e 0,1 v0 (mutante: desde o início da frenagem, com a subida do freio)" frenagem_k80 \

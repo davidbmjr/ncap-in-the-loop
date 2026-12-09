@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.carla,
               pytest.mark.skipif(os.environ.get("NCAP_VISUAL_CARLA") != "1",
                                  reason="só no validacao/visual.sh (NCAP_VISUAL_CARLA=1): o --visual afeta a D1 seguinte")]
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 V_ETAPA_3, PASSO_ETAPA_3 = 50.4897519399514, 1283       # validacao/etapa-3.md (5 de 5 idênticas)
 COMBINACOES = {"base": [], "gravar": ["--gravar"], "visual": ["--visual"], "visual_gravar": ["--visual", "--gravar"]}
 

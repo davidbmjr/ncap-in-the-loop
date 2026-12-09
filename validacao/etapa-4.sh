@@ -115,7 +115,7 @@ negativo_pytest() {
         falha "negativo: '${nome}' falhou pelo motivo errado (veja pytest_${tag}.txt)"
     fi
 }
-RADAR_TESTES="tests/test_ncap_radar.py tests/test_ncap_periodos_radar.py"
+RADAR_TESTES="tests/ncap/test_ncap_radar.py tests/ncap/test_ncap_periodos_radar.py"
 
 # =============================================================================
 echo; echo "== 0. pytest tests/ (sem CARLA)"
@@ -140,20 +140,20 @@ cp "$(git rev-parse --git-path index)" "${WORK}/index"
 GIT_INDEX_FILE="${WORK}/index" git update-index --add --info-only ncap/dbc/radar.dbc
 negativo "radar.dbc fora do git (índice temporário com ele versionado)" fora_do_git ncap/dbc/radar.dbc "${WORK}/index"
 negativo_pytest "teste do git pega o radar.dbc versionado (índice temporário)" dbc_versionado \
-    "test_fora_do_git" tests/test_ncap_radar_dbc.py GIT_INDEX_FILE="${WORK}/index"
+    "test_fora_do_git" tests/ncap/test_ncap_radar_dbc.py GIT_INDEX_FILE="${WORK}/index"
 echo "  divergências aceitas (PDF v1.12 prevalece), listadas no teste:"
-"${PY}" -c 'import sys; sys.path.insert(0, "tests"); import test_ncap_radar_dbc as t
+"${PY}" -c 'import sys; sys.path.insert(0, "tests/ncap"); import test_ncap_radar_dbc as t
 print("    DLC:", t.DLC_ACEITO); print("    sinais novos:", {hex(k): sorted(v) for k, v in t.SO_NO_NOSSO.items()})
 print("    faixas:", t.FAIXA_ACEITA); print("    unidades:", t.UNIDADE_ACEITA); print("    enums:", t.ENUM_ACEITO)
 print("    ciclo:", t.CICLO_ACEITO)' 2>&1 | tee "${EVID}/divergencias_aceitas.txt"
-esperar "radar.dbc x DBC original e x Tab. 11 do PDF" pytest_com tests/test_ncap_radar_dbc.py radar_dbc
+esperar "radar.dbc x DBC original e x Tab. 11 do PDF" pytest_com tests/ncap/test_ncap_radar_dbc.py radar_dbc
 # dbc_negativo NOME "TRECHO" "TROCA": o teste de comparação com o original tem que pegar
 dbc_negativo() {
     local nome=$1 esperados="test_sinal_a_sinal_identico_ao_original_fora_as_divergencias_listadas"
     mutante ncap/dbc/radar.dbc "${WORK}/radar_${nome}.dbc" "$2" "$3"
     [[ "${nome}" == ordem_de_bytes ]] && esperados="${esperados} test_carrega_no_modo_estrito"
     negativo_pytest "radar.dbc com ${nome} errado (o teste de comparação pega)" "dbc_${nome}" "${esperados}" \
-        tests/test_ncap_radar_dbc.py RADAR_DBC_PATH="${WORK}/radar_${nome}.dbc"
+        tests/ncap/test_ncap_radar_dbc.py RADAR_DBC_PATH="${WORK}/radar_${nome}.dbc"
 }
 dbc_negativo offset "Obj_DistLong : 15|13@0+ (0.2,-500)" "Obj_DistLong : 15|13@0+ (0.2,-499)"
 dbc_negativo escala "Obj_DistLat : 18|11@0+ (0.2,-204.6)" "Obj_DistLat : 18|11@0+ (0.25,-204.6)"
@@ -163,7 +163,7 @@ mutante ncap/dbc/radar.dbc "${WORK}/radar_erros_trocados.dbc" \
     ' SG_ RadarState_Persistent_Error : 21|1@0+ (1,0) [0|1] "" ExternalUnit' \
     ' SG_ RadarState_Persistent_Error : 16|1@0+ (1,0) [0|1] "" ExternalUnit'
 negativo_pytest "0x201: Persistent_Error no bit da Tab. 11 (mutante: bit 16)" dbc_erro_0x201 \
-    "test_0x201_conforme_a_tab_11_do_pdf" tests/test_ncap_radar_dbc.py RADAR_DBC_PATH="${WORK}/radar_erros_trocados.dbc"
+    "test_0x201_conforme_a_tab_11_do_pdf" tests/ncap/test_ncap_radar_dbc.py RADAR_DBC_PATH="${WORK}/radar_erros_trocados.dbc"
 
 echo; echo "== 2. ncap/radar.py: eixos (§5), agenda (Fig. 25), ordem (§10), DynProp (Tab. 41), 0x201/0x700 (§7)"
 esperar "radar (geometria, agenda, ordem, DynProp, IDs, 0x201, integração com o run.py)" pytest_com "${RADAR_TESTES}" radar
@@ -203,7 +203,7 @@ negativo_pytest "periodos_radar confere a ordem (mutante: não confere)" periodo
     "test_0x60b_antes_do_0x60a_reprova" "${RADAR_TESTES}" PERIODOS_RADAR_PATH="${WORK}/periodos_sem_ordem.py"
 
 echo; echo "== 3. ncap/run.py e medir_desempenho: radar no laço, --sem-radar, código 10"
-esperar "run (Etapas 1 a 4)" pytest_com tests/test_ncap_run.py run
+esperar "run (Etapas 1 a 4)" pytest_com tests/ncap/test_ncap_run.py run
 mutante ncap/run.py "${WORK}/run_sem_envio_radar.py" \
     "            if radar:
                 radar.enviar()
@@ -216,13 +216,13 @@ negativo_pytest "radar.dbc ausente sai com 10 antes do servidor (mutante: não c
     "test_main_sem_radar_dbc_sai_com_10_sem_tocar_no_servidor" "${RADAR_TESTES}" RUN_PATH="${WORK}/run_sem_codigo_10.py"
 chk_help() { "${PY}" -m ncap.run --help > "${EVID}/run_help.txt" 2>&1 && grep -q -- "--sem-radar" "${EVID}/run_help.txt"; }
 esperar "python -m ncap.run --help mostra --sem-radar" chk_help
-esperar "medir_desempenho com o radar (repassa --sem-radar, custo do radar no resumo)" pytest_com tests/test_ncap_medir.py medir
-esperar "config: constantes do radar citam o PDF ou são PROPOSTA" pytest_com tests/test_ncap_config.py config
+esperar "medir_desempenho com o radar (repassa --sem-radar, custo do radar no resumo)" pytest_com tests/ncap/test_ncap_medir.py medir
+esperar "config: constantes do radar citam o PDF ou são PROPOSTA" pytest_com tests/ncap/test_ncap_config.py config
 mutante ncap/config.py "${WORK}/config_sem_proposta.py" \
     "RADAR_INTERFACE_VERSION = 0   # PROPOSTA: o PDF" "RADAR_INTERFACE_VERSION = 0   # o PDF"
 negativo_pytest "RADAR_INTERFACE_VERSION marcado como PROPOSTA (mutante: sem a marca)" config_sem_proposta \
     "test_escolhas_nossas_estao_marcadas_como_proposta" \
-    tests/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
+    tests/ncap/test_ncap_config.py CONFIG_PATH="${WORK}/config_sem_proposta.py"
 
 echo; echo "== 4. com o servidor do CARLA (localhost:2000), o vcan0 e o vcan2"
 porta_aberta() { timeout 2 bash -c '</dev/tcp/127.0.0.1/2000' 2>/dev/null; }

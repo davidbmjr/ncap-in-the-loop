@@ -83,16 +83,16 @@ rc=$?; tail -1 "${EVID}/pytest.txt"
 esperar "pytest tests/ passa" test ${rc} -eq 0
 
 echo; echo "== 1. tamanho das janelas (monitor principal × escala)"
-esperar "tamanho_janela/escala_env/monitor_env" pytest_com tests/test_layout.py layout
+esperar "tamanho_janela/escala_env/monitor_env" pytest_com tests/fork_ajustes/test_layout.py layout
 mutante gui/layout.py "${WORK}/layout_area_total.py" \
     "    largura, altura = tamanhos_monitores[monitor]" \
     "    largura, altura = sum(w for w, _ in tamanhos_monitores), max(h for _, h in tamanhos_monitores)"
 negativo "janela pelo monitor principal (mutante: área total dos monitores)" \
-    pytest_com tests/test_layout.py layout_area_total LAYOUT_PATH="${WORK}/layout_area_total.py"
+    pytest_com tests/fork_ajustes/test_layout.py layout_area_total LAYOUT_PATH="${WORK}/layout_area_total.py"
 mutante gui/layout.py "${WORK}/layout_sem_faixa.py" \
     "    if not 0.0 < valor <= 1.0:" "    if False:"
 negativo "escala fora de (0, 1] volta ao padrão (mutante: sem a checagem)" \
-    pytest_com tests/test_layout.py layout_sem_faixa LAYOUT_PATH="${WORK}/layout_sem_faixa.py"
+    pytest_com tests/fork_ajustes/test_layout.py layout_sem_faixa LAYOUT_PATH="${WORK}/layout_sem_faixa.py"
 
 chk_janelas_usam_layout() { # CLIENTE CONTROLES: sem tk.winfo_screen*, com tamanho_janela
     ! grep -q "winfo_screen" "$1" "$2" \
@@ -111,55 +111,55 @@ echo; echo "== 2. F1/F2/F3: 100% -> 75% -> 50% -> oculto -> 100%, com notificaç
 mutante gui/layout.py "${WORK}/layout_sem_oculto.py" \
     "    ESTADOS = (1.0, 0.75, 0.5, 0.0)" "    ESTADOS = (1.0, 0.75, 0.5)"
 negativo "ciclo dos painéis passa pelo oculto (mutante: sem o estado oculto)" \
-    pytest_com tests/test_layout.py layout_sem_oculto LAYOUT_PATH="${WORK}/layout_sem_oculto.py"
+    pytest_com tests/fork_ajustes/test_layout.py layout_sem_oculto LAYOUT_PATH="${WORK}/layout_sem_oculto.py"
 esperar "F1/F2/F3 percorrem os estados e a notificação não é apagada no quadro seguinte" \
-    pytest_com tests/test_teclas_visualizacao.py teclas
+    pytest_com tests/fork_ajustes/test_teclas_visualizacao.py teclas
 MSG_PAINEIS='feat: F1/F2/F3 percorrem 100/75/50%/oculto'
 REF_P=$(versao_antes "${MSG_PAINEIS}" gui/keyboard_control.py "${WORK}/kctrl_antes_paineis.py")
 negativo "teclas F1/F2/F3 e notificação (contra ${REF_P})" \
-    pytest_com tests/test_teclas_visualizacao.py teclas_antes_paineis KCTRL_PATH="${WORK}/kctrl_antes_paineis.py"
+    pytest_com tests/fork_ajustes/test_teclas_visualizacao.py teclas_antes_paineis KCTRL_PATH="${WORK}/kctrl_antes_paineis.py"
 
 echo; echo "== 3. F4: FOV da câmera principal 90 -> 110 -> 130 -> 90, na mesma posição"
-esperar "CicloFOV" pytest_com tests/test_layout.py layout_fov
+esperar "CicloFOV" pytest_com tests/fork_ajustes/test_layout.py layout_fov
 mutante gui/layout.py "${WORK}/layout_fov_sem_volta.py" \
     "    VALORES = (90, 110, 130)" "    VALORES = (90, 110, 130, 150)"
 negativo "FOV volta a 90 depois de 130 (mutante: um valor a mais)" \
-    pytest_com tests/test_layout.py layout_fov_sem_volta LAYOUT_PATH="${WORK}/layout_fov_sem_volta.py"
+    pytest_com tests/fork_ajustes/test_layout.py layout_fov_sem_volta LAYOUT_PATH="${WORK}/layout_fov_sem_volta.py"
 esperar "CameraManager recria o sensor com o novo FOV na mesma posição" \
-    pytest_com tests/test_camera_fov.py camera_fov
+    pytest_com tests/fork_ajustes/test_camera_fov.py camera_fov
 mutante gui/camera_manager.py "${WORK}/cammgr_sem_respawn.py" \
     "            self.set_sensor(self.index, notify=False, force_respawn=True)
         self.hud.notification(self.ciclo_fov.notificacao())" \
     "            pass  # mutante: não recria o sensor
         self.hud.notification(self.ciclo_fov.notificacao())"
 negativo "F4 recria o sensor (mutante: só muda o blueprint)" \
-    pytest_com tests/test_camera_fov.py camera_fov_sem_respawn CAMMGR_PATH="${WORK}/cammgr_sem_respawn.py"
+    pytest_com tests/fork_ajustes/test_camera_fov.py camera_fov_sem_respawn CAMMGR_PATH="${WORK}/cammgr_sem_respawn.py"
 MSG_FOV='feat: F4 percorre o FOV da câmera principal'
 REF_F=$(versao_antes "${MSG_FOV}" gui/camera_manager.py "${WORK}/cammgr_antes_fov.py")
 versao_antes "${MSG_FOV}" gui/keyboard_control.py "${WORK}/kctrl_antes_fov.py" > /dev/null
 negativo "CameraManager com FOV (contra ${REF_F})" \
-    pytest_com tests/test_camera_fov.py camera_fov_antes CAMMGR_PATH="${WORK}/cammgr_antes_fov.py"
+    pytest_com tests/fork_ajustes/test_camera_fov.py camera_fov_antes CAMMGR_PATH="${WORK}/cammgr_antes_fov.py"
 negativo "tecla F4 (contra ${REF_F})" \
-    pytest_com tests/test_teclas_visualizacao.py teclas_antes_fov KCTRL_PATH="${WORK}/kctrl_antes_fov.py"
+    pytest_com tests/fork_ajustes/test_teclas_visualizacao.py teclas_antes_fov KCTRL_PATH="${WORK}/kctrl_antes_fov.py"
 
 echo; echo "== 4. TAB: perseguição afastada e alta logo depois da perseguição"
-esperar "posicoes_camera_veiculo" pytest_com tests/test_layout.py layout_tab
+esperar "posicoes_camera_veiculo" pytest_com tests/fork_ajustes/test_layout.py layout_tab
 mutante gui/layout.py "${WORK}/layout_tab_perto.py" \
     "(-4.5 * bound_x, 0.0, 3.0 * bound_z, -10.0," "(-1.5 * bound_x, 0.0, 3.0 * bound_z, -10.0,"
 negativo "nova posição mais atrás (mutante: x mais perto que a perseguição)" \
-    pytest_com tests/test_layout.py layout_tab_perto LAYOUT_PATH="${WORK}/layout_tab_perto.py"
+    pytest_com tests/fork_ajustes/test_layout.py layout_tab_perto LAYOUT_PATH="${WORK}/layout_tab_perto.py"
 mutante gui/layout.py "${WORK}/layout_tab_baixa.py" \
     "(-4.5 * bound_x, 0.0, 3.0 * bound_z, -10.0," "(-4.5 * bound_x, 0.0, 1.0 * bound_z, -10.0,"
 negativo "nova posição mais alta (mutante: z abaixo da perseguição)" \
-    pytest_com tests/test_layout.py layout_tab_baixa LAYOUT_PATH="${WORK}/layout_tab_baixa.py"
-esperar "CameraManager usa as 6 posições no TAB" pytest_com tests/test_camera_fov.py camera_tab
+    pytest_com tests/fork_ajustes/test_layout.py layout_tab_baixa LAYOUT_PATH="${WORK}/layout_tab_baixa.py"
+esperar "CameraManager usa as 6 posições no TAB" pytest_com tests/fork_ajustes/test_camera_fov.py camera_tab
 MSG_TAB='feat: TAB com câmera de perseguição afastada e alta'
 REF_T=$(versao_antes "${MSG_TAB}" gui/layout.py "${WORK}/layout_antes_tab.py")
 versao_antes "${MSG_TAB}" gui/camera_manager.py "${WORK}/cammgr_antes_tab.py" > /dev/null
 negativo "posições do TAB (layout contra ${REF_T})" \
-    pytest_com tests/test_layout.py layout_antes_tab LAYOUT_PATH="${WORK}/layout_antes_tab.py"
+    pytest_com tests/fork_ajustes/test_layout.py layout_antes_tab LAYOUT_PATH="${WORK}/layout_antes_tab.py"
 negativo "posições do TAB (CameraManager contra ${REF_T})" \
-    pytest_com tests/test_camera_fov.py camera_antes_tab CAMMGR_PATH="${WORK}/cammgr_antes_tab.py"
+    pytest_com tests/fork_ajustes/test_camera_fov.py camera_antes_tab CAMMGR_PATH="${WORK}/cammgr_antes_tab.py"
 
 echo; echo "== 5. sudo dos módulos repassa as variáveis de janela"
 # chk_sudo_env_janelas ARQUIVO: o SUDO_ENV calculado pelo script (as linhas SUDO_ENV=

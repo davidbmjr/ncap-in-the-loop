@@ -10,7 +10,7 @@ import pytest
 
 from ncap import config
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 DBC = pathlib.Path(os.environ.get("VEICULO_DBC_PATH", REPO / config.DBC_VEICULO))
 
 # CLAUDE.md, "IDs novos no vcan0": ID -> (nome, ciclo em ms)

@@ -20,7 +20,7 @@ import pytest
 
 from ncap import config
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 IDS = (0x201, 0x60A, 0x60B, 0x60C, 0x60D, 0x700)
 
 # Divergências aceitas, original -> nosso (PDF v1.12). Mudam o layout:

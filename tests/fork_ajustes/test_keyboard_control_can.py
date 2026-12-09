@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 
 import can_network.network
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 KCTRL_PATH = pathlib.Path(os.environ.get("KCTRL_PATH", REPO / "gui" / "keyboard_control.py"))
 
 

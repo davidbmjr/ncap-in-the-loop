@@ -11,7 +11,7 @@ from ncap import config
 
 barramento = carregar("barramento", "BARRAMENTO_PATH")
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 # outra versão do config.py, só para a leitura do fonte (negativos do validacao/etapa-1.sh)
 CONFIG_FONTE = pathlib.Path(os.environ.get("CONFIG_PATH", REPO / "ncap" / "config.py"))
 

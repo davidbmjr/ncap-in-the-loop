@@ -24,6 +24,58 @@ O projeto é um fork do [**Yes, CARLA CAN**](https://github.com/luigiluz/yes-car
 
 **Hoje, sem ECU, o CCRs reprova sempre, e do mesmo jeito.** Isso é proposital: prova que o avaliador funciona antes de existir algo para avaliar. A partir da Etapa 6, o mesmo teste deve passar a aprovar com a ECU de AEB na malha.
 
+**Fora das etapas, também já funciona a validação visual do CCRs** (`feat/gravacao-replay`). Ela não muda o resultado do teste: com ou sem ela, o CCRs a 50 km/h dá o mesmo impacto, no mesmo passo.
+- `python -m ncap.run --cenario ccrs --visual`: roda o teste com a renderização ligada, a câmera atrás do carro e um texto com o que a ECU vê no CAN (velocidade, distância ao alvo e TTC). Precisa do servidor com janela: `UP_NCAP_JANELA=1 ./ncap/up_ncap.sh`.
+- `python -m ncap.run --cenario ccrs --gravar ccrs50.log`: grava a execução com o recorder do CARLA em `validacao/evidencias/gravacoes/` (fora do git).
+- `python -m ncap.replay ccrs50.log [--fator 0.5] [--a-partir t0]`: reproduz a gravação e marca o T0 e o impacto. Sai com o código 12 se o servidor estiver em outro mapa.
+
+---
+
+## O que é do fork e o que é nosso
+
+Este repositório é um fork do [Yes, CARLA CAN](https://github.com/luigiluz/yes-carla-can). O código do fork continua onde o upstream o deixou, para que as atualizações (`git fetch upstream && git merge upstream/main`) continuem entrando sem conflito de pastas. O que é nosso fica separado assim:
+
+| Pasta ou arquivo | Origem | Conteúdo |
+|---|---|---|
+| `ncap/` | **nosso** | toda a bancada NCAP: cenários, ponte CAN, radar emulado, scripts do ambiente NCAP, DBCs |
+| `validacao/` | **nosso** | um script `etapa-N.sh` por etapa, com testes negativos; as evidências (`validacao/evidencias/`) ficam fora do git |
+| `tests/fork/` | fork | os testes originais do Yes, CARLA CAN (DBC e codificação das mensagens CAN) |
+| `tests/fork_ajustes/` | **nosso** | nossos testes das correções e melhorias que fizemos no código do fork (Etapa 0 e visualização) |
+| `tests/ncap/` | **nosso** | testes do `ncap/` (`test_ncap_*.py`) e o `carregar_ncap.py`, que os scripts de validação usam para rodar os testes contra cópias com defeito plantado |
+| `tests/conftest.py` | fork, **alterado** | comum a todas as pastas de teste: o stub do `carla` e o marcador `carla` |
+| `gui/layout.py` | **nosso** | cálculos das janelas e painéis (sem CARLA nem pygame, para poder testar) |
+| o resto | fork | módulos do Yes, CARLA CAN: alguns alterados, listados abaixo |
+
+### Arquivos do fork que alteramos
+
+Tirado do `git log`. Para ver os detalhes, use `git log -p <arquivo>`.
+
+| Arquivo | Etapa ou branch | Motivo |
+|---|---|---|
+| `0_install_dependencies.sh` | Etapa 0 | instala o `ffmpeg` (o receiver da câmera precisa do `ffplay`) |
+| `1_up_environment.sh` | Etapa 0, visualização | para com erro se o conda não estiver ativo; `SUDO_ENV` no lugar de `sudo -E` (o sudo-rs do Ubuntu 26.04 ignora o `-E`), também com as variáveis das janelas; saída dos módulos e do servidor em `logs/`; captura AVTP só com `AVTP_CAPTURE=1`; limpa o `veth-s` que sobrava; confere se os módulos continuam de pé |
+| `2_down_environment.sh` | Etapa 0 | `sudo kill` só no processo python de cada módulo; espera o cliente do CARLA; apaga o `veth-s`; fecha o `ffplay` órfão |
+| `CARLA_client_module.py` | Etapa 0, `feat/ocultar-paineis`, visualização | handler de SIGTERM idempotente (um SIGTERM repetido pulava a limpeza); teclas F1/F2/F3 para os painéis; janela do tamanho do monitor principal |
+| `vehicle_controls_module.py` | Etapa 0, visualização | fecha o barramento CAN no `finally`; SIGTERM idempotente; janela do tamanho do monitor principal |
+| `avtp_network/receiver.py` | Etapa 0 | trata o SIGTERM e fecha o `ffplay` |
+| `gui/keyboard_control.py` | Etapa 0, `feat/ocultar-paineis`, visualização | não abre mais um barramento CAN que nunca usava; teclas F1–F4; notificações de câmbio e luzes só quando o estado muda |
+| `gui/hud.py`, `gui/can_traffic_display.py`, `sensors/camera.py` | visualização | painéis em 100/75/50%/oculto (F1/F2/F3) |
+| `gui/camera_manager.py`, `gui/world.py` | visualização | F4 troca o campo de visão; TAB com uma câmera de perseguição mais afastada |
+| `tests/conftest.py` | Etapa 1 | marcador `carla`: com `-m carla`, usa o `carla` real; sem ele, instala o stub e pula esses testes |
+| `.gitignore` | várias | ignora `logs/`, `validacao/evidencias/`, `.carla_home/`, `docs_locais/`, os `.md` de trabalho (exceto este README) e o `radar.dbc` |
+
+### Fora do git: copiar à mão
+
+| Arquivo | Por quê | Sem ele |
+|---|---|---|
+| `ncap/dbc/radar.dbc` | transcrito da documentação da Continental: fica fora do git até decidirmos a licença | os testes do radar pulam com aviso, e o `ncap.run` com o radar ligado sai com o **código 10** (rode com `--sem-radar`) |
+| `ncap/dbc/radar_pdf_0x201.json` | tabela do 0x201 (Tab. 11 do PDF da Continental), usada só no teste; mesma situação de licença | o teste do 0x201 contra o PDF pula |
+| `ncap/dbc/ARS40X_CAN_Database_ID0-7.dbc` | DBC original da Continental, material de terceiros: nunca vai para o git | os testes que comparam o nosso `radar.dbc` com o original pulam |
+
+Peça os arquivos a quem já os tem e copie-os para `ncap/dbc/`. Para conferir, `git check-ignore ncap/dbc/radar.dbc` mostra o caminho, e `git ls-files ncap/dbc/radar.dbc` não mostra nada.
+
+A documentação de trabalho (`CLAUDE.md`, `ROADMAP.md` e os `validacao/*.md`) também fica fora do git por enquanto: só o README é versionado.
+
 ---
 
 ## Como funciona
@@ -238,10 +290,15 @@ O vídeo da câmera pela rede AVTP (receiver) e os experimentos de ataque e IDS 
 ## Testes e validação
 
 ```bash
-python -m pytest tests/              # testes sem o CARLA (segundos)
-python -m pytest -m carla tests/     # testes com o servidor do CARLA no ar
-bash validacao/etapa-3.sh            # validação completa de uma etapa
+python -m pytest tests/                   # todos os testes sem o CARLA (segundos)
+python -m pytest tests/fork/              # só os originais do Yes, CARLA CAN
+python -m pytest tests/fork_ajustes/      # só os nossos testes do código do fork
+python -m pytest tests/ncap/              # só os testes do ncap/
+python -m pytest -m carla tests/          # testes com o servidor do CARLA no ar
+bash validacao/etapa-3.sh                 # validação completa de uma etapa
 ```
+
+Use sempre `python -m pytest`, e não `pytest`: os testes importam os módulos da raiz do repositório (`can_network`, `ncap`), e só o `python -m` coloca a raiz no `sys.path`. Com o `pytest` puro, a coleta falha com `No module named 'can_network'`.
 
 Cada etapa tem um script `validacao/etapa-N.sh`. Ele roda as verificações automáticas e os **testes negativos**: a mesma verificação é repetida contra uma versão com defeito plantado ou contra o código anterior à etapa, e **tem que falhar**. Assim, um teste que passaria com o código errado é descoberto. Os scripts de ambiente (`up_ncap.sh`, `1_up` etc.) são testados num ambiente isolado, com `sudo`, `ip` e `pgrep` falsos: nada de verdade sobe ou é derrubado durante a validação.
 

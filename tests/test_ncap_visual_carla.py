@@ -6,9 +6,11 @@ Depois, o replay da gravação termina com o servidor assíncrono e sem vehicle/
 
 Imprime linhas "VISUAL:" (rode com -s) com o tick, o laço e a D1 de cada combinação e o tamanho
 da gravação: o validacao/visual.sh guarda essas linhas como evidência (efeito do gravador no tick).
-Rode num servidor SEM janela e recém-iniciado (com janela, o --visual também roda, mais devagar).
+Rode num servidor SEM janela e recém-iniciado (com janela, o --visual também roda, mais devagar),
+com NCAP_VISUAL_CARLA=1. Depois dele, reinicie o servidor antes de medir.
 """
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -17,7 +19,12 @@ import pytest
 
 from test_ncap_carla import carla_cliente, estado, sobras  # noqa: F401
 
-pytestmark = pytest.mark.carla
+# Só com NCAP_VISUAL_CARLA=1 (o validacao/visual.sh define): o --visual liga a renderização e,
+# logo depois dele, a D1 reprovou pelo tick (1ª rodada do visual.sh). No "pytest -m carla" dos
+# etapa-N.sh, que roda antes de outras D1 da regressão, estes testes ficam pulados.
+pytestmark = [pytest.mark.carla,
+              pytest.mark.skipif(os.environ.get("NCAP_VISUAL_CARLA") != "1",
+                                 reason="só no validacao/visual.sh (NCAP_VISUAL_CARLA=1): o --visual afeta a D1 seguinte")]
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 V_ETAPA_3, PASSO_ETAPA_3 = 50.4897519399514, 1283       # validacao/etapa-3.md (5 de 5 idênticas)

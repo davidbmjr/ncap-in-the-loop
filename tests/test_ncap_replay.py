@@ -231,3 +231,12 @@ def test_caminho_relativo_vai_para_as_gravacoes_e_fica_absoluto(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     assert replay.argumentos(["a.log"]).arq == str(tmp_path / replay.config.GRAVACOES_DIR / "a.log")
     assert os.path.isabs(replay.argumentos(["x/a.log"]).arq)
+
+
+def test_stop_replayer_false_remove_os_atores_quando_a_limpeza_pelo_id_falha(gravacao):
+    """Pelo EFEITO: se o DestroyActor pelo id falhar, só o stop_replayer(False) remove os carros
+    do replay. Com keep_actors=True, eles sobrariam e o replay sairia com 1."""
+    m = Mundo()
+    c = Cliente(m, destruir_no_stop=True, destroy_falha=True)
+    assert replay.main([gravacao], fabrica_cliente=lambda *a: c) == replay.OK
+    assert m.atores == [] and not any(x[0] == "batch" for x in c.chamadas)

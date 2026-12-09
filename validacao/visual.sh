@@ -20,8 +20,11 @@
 # passo 1283 nas 4 combinações) e que o replay deixa o servidor limpo. RODE NUM
 # SERVIDOR SEM JANELA E RECÉM-INICIADO.
 #
-# No fim, roda uma CÓPIA do etapa-4.sh (que roda as do 3, 2 e 1), com as evidências
-# em validacao/evidencias/visual/regressao-etapa-4/. SEM_REGRESSAO=1 pula essa parte;
+# ANTES da seção do CARLA (que liga a renderização no --visual e roda o replay), roda
+# uma CÓPIA do etapa-4.sh (que roda as do 3, 2 e 1), com as evidências em
+# validacao/evidencias/visual/regressao-etapa-4/: a D1 dela mede o servidor mais novo.
+# No fim, só como informação, um "andando" de 5000 passos depois do --visual e do replay,
+# comparado com a D1 do início (na 1ª rodada, a D1 depois do --visual reprovou pelo tick). SEM_REGRESSAO=1 pula essa parte;
 # SEM_CARLA=1 pula a seção do servidor (só para desenvolvimento: não vale como validação).
 #
 # Uso:   conda activate n4s_env && bash validacao/visual.sh
@@ -162,8 +165,13 @@ esperar "replay (cliente e mundo falsos)" pytest_com "${T_REPLAY}" replay
 mutante ncap/replay.py "${WORK}/replay_keep.py" \
     "            client.stop_replayer(False)      # keep_actors=False" "            client.stop_replayer(True)      # keep_actors=False"
 negativo_pytest "stop_replayer(False) (mutante: True, mantém os atores)" replay_keep \
-    "test_replay_segue_o_ego_marca_t0_e_impacto_e_termina_limpo test_stop_replayer_sem_manter_os_atores test_ctrl_c_no_meio_para_o_replay_e_limpa" \
+    "test_replay_segue_o_ego_marca_t0_e_impacto_e_termina_limpo test_stop_replayer_sem_manter_os_atores test_ctrl_c_no_meio_para_o_replay_e_limpa test_stop_replayer_false_remove_os_atores_quando_a_limpeza_pelo_id_falha" \
     "${T_REPLAY}" REPLAY_PATH="${WORK}/replay_keep.py"
+# o mesmo mutante pelo EFEITO (não pelo argumento): com a limpeza pelo id falhando, só o
+# stop_replayer(False) tira os carros; com True eles sobram e o replay sai com 1
+negativo_pytest "stop_replayer(False) pelo efeito: limpeza pelo id falhando (mutante: True deixa sobras)" replay_keep_efeito \
+    "test_stop_replayer_false_remove_os_atores_quando_a_limpeza_pelo_id_falha" \
+    "${T_REPLAY}::test_stop_replayer_false_remove_os_atores_quando_a_limpeza_pelo_id_falha" REPLAY_PATH="${WORK}/replay_keep.py"
 mutante ncap/replay.py "${WORK}/replay_sem_destruir.py" \
     "            if novos:" "            if False:"
 negativo_pytest "atores deixados pelo replay destruídos pelo id (mutante: não destrói)" replay_sem_destruir \
@@ -310,41 +318,7 @@ roda_up "${WORK}/up_sempre_offscreen.sh" mut_offscreen UP_NCAP_JANELA=1
 negativo "UP_NCAP_JANELA=1 sem -RenderOffScreen (mutante: mantém)" \
     chk_args mut_offscreen "-windowed -ResX=1280 -ResY=720 -quality-level=Low -nosound" "COM janela"
 
-echo; echo "== 6. com o servidor do CARLA (localhost:2000), o vcan0 e o vcan2: --visual/--gravar não mudam o CCRs; replay limpo"
-porta_aberta() { timeout 2 bash -c '</dev/tcp/127.0.0.1/2000' 2>/dev/null; }
-estado_servidor() {
-    timeout 30 "${PY}" -c 'import carla
-c = carla.Client("localhost", 2000); c.set_timeout(10)
-w = c.get_world(); s = w.get_settings(); w.wait_for_tick(5.0)
-n = sum(1 for a in w.get_actors() if a.type_id.startswith(("vehicle.", "sensor.")))
-print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode, w.get_map().name.split("/")[-1], "atores=%d" % n)' 2>/dev/null
-}
-servidor_com_janela() { [[ "$("${PY}" -c 'from ncap import servidor as s; print(s.com_janela(s.estado()))' 2>/dev/null)" == True ]]; }
-if [[ "${SEM_CARLA:-0}" == 1 ]]; then
-    pulado "SEM_CARLA=1: a seção do CARLA não rodou (só para desenvolvimento; não vale como validação)"
-elif servidor_com_janela; then
-    falha "servidor do CARLA COM janela: esta seção exige o servidor sem janela e recém-iniciado (./ncap/down_ncap.sh && ./ncap/up_ncap.sh)"
-elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1 && ip link show dev vcan2 > /dev/null 2>&1; then
-    ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"
-    esperar "servidor assíncrono, no Town04 e sem vehicle/sensor antes (${ANTES})" \
-        test "${ANTES}" = "False None False Town04 atores=0"
-    pytest_carla() { "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/test_ncap_visual_carla.py -v -s \
-                     > "${EVID}/pytest_carla_visual.txt" 2>&1; }
-    esperar "pytest -m carla: CCRs 50 km/h igual nas 4 combinações (V_impact 50,4897519399514, passo 1283) e replay limpo" pytest_carla
-    grep -oE "VISUAL: .*" "${EVID}/pytest_carla_visual.txt" | tee "${EVID}/visual_carla_resumo.txt"
-    tail -1 "${EVID}/pytest_carla_visual.txt"
-    # efeito do gravador no laço (sem o visual): a D1 tem que continuar valendo com o --gravar
-    chk_d1_gravar() { grep -E "VISUAL: gravar " "${EVID}/visual_carla_resumo.txt" | grep -q "| D1 ok"; }
-    esperar "--gravar sozinho: D1 ok (compare o laço com o da linha 'base')" chk_d1_gravar
-    DEPOIS=$(estado_servidor); echo "servidor depois: ${DEPOIS}"
-    esperar "servidor de volta: assíncrono, sem vehicle/sensor (${DEPOIS})" test "${DEPOIS}" = "${ANTES}"
-elif [[ "${EXIGIR_CARLA:-0}" == 1 ]]; then
-    falha "servidor do CARLA (localhost:2000), vcan0 ou vcan2 indisponível (EXIGIR_CARLA=1)"
-else
-    pulado "servidor do CARLA (localhost:2000), vcan0 ou vcan2 indisponível: seção do CARLA não rodou"
-fi
-
-echo; echo "== 7. regressão: cópia do etapa-4.sh (roda as do 3, 2 e 1), em visual/regressao-etapa-4/"
+echo; echo "== 6. regressão: cópia do etapa-4.sh (roda as do 3, 2 e 1), em visual/regressao-etapa-4/ — ANTES do --visual e do replay: a D1 dela mede o servidor ainda sem renderização (na 1ª rodada completa, a D1 depois do --visual reprovou pelo tick)"
 if [[ "${SEM_REGRESSAO:-0}" == 1 ]]; then
     pulado "SEM_REGRESSAO=1"
 else
@@ -364,6 +338,60 @@ else
     fi
 fi
 
+echo; echo "== 7. com o servidor do CARLA (localhost:2000), o vcan0 e o vcan2: --visual/--gravar não mudam o CCRs; replay limpo"
+porta_aberta() { timeout 2 bash -c '</dev/tcp/127.0.0.1/2000' 2>/dev/null; }
+estado_servidor() {
+    timeout 30 "${PY}" -c 'import carla
+c = carla.Client("localhost", 2000); c.set_timeout(10)
+w = c.get_world(); s = w.get_settings(); w.wait_for_tick(5.0)
+n = sum(1 for a in w.get_actors() if a.type_id.startswith(("vehicle.", "sensor.")))
+print(s.synchronous_mode, s.fixed_delta_seconds, s.no_rendering_mode, w.get_map().name.split("/")[-1], "atores=%d" % n)' 2>/dev/null
+}
+servidor_com_janela() { [[ "$("${PY}" -c 'from ncap import servidor as s; print(s.com_janela(s.estado()))' 2>/dev/null)" == True ]]; }
+if [[ "${SEM_CARLA:-0}" == 1 ]]; then
+    pulado "SEM_CARLA=1: a seção do CARLA não rodou (só para desenvolvimento; não vale como validação)"
+elif servidor_com_janela; then
+    falha "servidor do CARLA COM janela: esta seção exige o servidor sem janela e recém-iniciado (./ncap/down_ncap.sh && ./ncap/up_ncap.sh)"
+elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1 && ip link show dev vcan2 > /dev/null 2>&1; then
+    CARLA_RODOU=1
+    ANTES=$(estado_servidor); echo "servidor antes: ${ANTES}"
+    esperar "servidor assíncrono, no Town04 e sem vehicle/sensor antes (${ANTES})" \
+        test "${ANTES}" = "False None False Town04 atores=0"
+    pytest_carla() { NCAP_VISUAL_CARLA=1 "${PY}" -B -m pytest -p no:cacheprovider -m carla tests/test_ncap_visual_carla.py -v -s \
+                     > "${EVID}/pytest_carla_visual.txt" 2>&1; }
+    esperar "pytest -m carla: CCRs 50 km/h igual nas 4 combinações (V_impact 50,4897519399514, passo 1283) e replay limpo" pytest_carla
+    grep -oE "VISUAL: .*" "${EVID}/pytest_carla_visual.txt" | tee "${EVID}/visual_carla_resumo.txt"
+    tail -1 "${EVID}/pytest_carla_visual.txt"
+    # efeito do gravador no laço (sem o visual): a D1 tem que continuar valendo com o --gravar
+    chk_d1_gravar() { grep -E "VISUAL: gravar " "${EVID}/visual_carla_resumo.txt" | grep -q "| D1 ok"; }
+    esperar "--gravar sozinho: D1 ok (compare o laço com o da linha 'base')" chk_d1_gravar
+    DEPOIS=$(estado_servidor); echo "servidor depois: ${DEPOIS}"
+    esperar "servidor de volta: assíncrono, sem vehicle/sensor (${DEPOIS})" test "${DEPOIS}" = "${ANTES}"
+elif [[ "${EXIGIR_CARLA:-0}" == 1 ]]; then
+    falha "servidor do CARLA (localhost:2000), vcan0 ou vcan2 indisponível (EXIGIR_CARLA=1)"
+else
+    pulado "servidor do CARLA (localhost:2000), vcan0 ou vcan2 indisponível: seção do CARLA não rodou"
+fi
+
+
+echo; echo "== 8. informação (sem [OK]/[FALHA]): andando 5000 passos DEPOIS do --visual e do replay x a D1 do início"
+if [[ "${CARLA_RODOU:-0}" == 1 ]]; then
+    "${PY}" -m ncap.run --cenario andando --passos 5000 --json "${EVID}/info_andando_depois_do_visual.json" \
+        > "${EVID}/info_andando_depois_do_visual.txt" 2>&1
+    echo "  rc=$? (ncap.run --cenario andando --passos 5000, livre)"
+    "${PY}" - "${EVID}/info_andando_depois_do_visual.json" "${EVID}/regressao-etapa-4/desempenho/desempenho_andando_livre_10ms.json" <<'PYEOF'
+import json, os, sys
+for rotulo, arq in (("depois do --visual/replay", sys.argv[1]), ("D1 do início (andando_livre)", sys.argv[2])):
+    if not os.path.exists(arq):
+        print("  %-30s (sem o arquivo %s)" % (rotulo, arq)); continue
+    r = json.load(open(arq, encoding="utf-8"))
+    l, uso = r["laco"], (r.get("servidor") or {}).get("uso") or {}
+    print("  %-30s laço p99 %.2f ms, máx %.2f ms, %d laços acima do passo | servidor no ar há %s s" % (
+        rotulo, l["p99_ms"], l["max_ms"], r["laco_acima_do_passo"], uso.get("no_ar_s", "?")))
+PYEOF
+else
+    echo "  (a seção do CARLA não rodou: nada a medir)"
+fi
 echo
 echo "servidor (fim): $("${PY}" -c 'from ncap import servidor as s; print(s.descrever_uso(s.estado().get("uso")))' 2>&1)"
 if [[ ${FALHAS} -eq 0 ]]; then echo "== RESULTADO: tudo passou (evidências em ${EVID#"${REPO}/"}/)"

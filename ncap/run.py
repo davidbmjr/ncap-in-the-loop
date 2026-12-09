@@ -22,8 +22,9 @@ O ncap/run.py é o ÚNICO cliente que avança a simulação. Ele:
      no barramento do veículo, e o radar ARS408 emulado (ncap/radar.py, Etapa 4;
      desligado com --sem-radar) publica a lista de objetos no barramento do radar.
      Ordem de cada passo (plano da Etapa 2, D2):
-       [prazo] -> envia os pendentes (ponte, radar) -> tick -> lê o estado e codifica
-     (a espera pelo 0x0A0 da ECU entra entre o envio e o tick, na Etapa 6);
+       [prazo] -> envia os pendentes (radar, depois a ponte) -> tick -> lê o estado e codifica
+     A lista do radar sai ANTES do 0x110 do mesmo passo (Etapa 6, A2): o 0x110 fecha o passo, e
+     a ECU drena o radar ao recebê-lo (a espera pelo 0x0A0 entra entre o envio e o tick);
   6. no finally (também no Ctrl+C e no SIGTERM): destrói o ego e restaura as
      configurações originais, com os sinais ignorados durante a limpeza.
 
@@ -289,10 +290,10 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             pi = piloto.PilotoPI(op.velocidade + config.CCRS_SETPOINT_ACIMA_KMH, op.passo)
             controle = _pilotar(ego, pi, controle)
         inicio = ego.get_location()
-        if ponte:
-            ponte.atualizar(ego)       # quadros da 1ª transmissão: o estado de agora
         if radar:
-            radar.atualizar()          # idem: 0x201, 0x700 e a 1ª lista de objetos
+            radar.atualizar()          # quadros da 1ª transmissão: 0x201, 0x700 e a 1ª lista de objetos
+        if ponte:
+            ponte.atualizar(ego)       # idem: o estado de agora
         if (ponte or radar) and ao_passo:
             ao_passo(0, ego)
         vis = None
@@ -315,10 +316,11 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         frame0 = None
         for i in range(n_passos):
             inicio_laco = relogio()
-            if ponte:
-                ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
+            # a lista do radar ANTES do 0x110 (Etapa 6, A2): o 0x110 fecha o passo
             if radar:
                 radar.enviar()
+            if ponte:
+                ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
             t0 = relogio()
             frame = world.tick()
             tempos.append(relogio() - t0)

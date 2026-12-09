@@ -184,13 +184,9 @@ esperar "run.executar/main com a ponte (e os testes da Etapa 1)" pytest_com test
 mutante ncap/run.py "${WORK}/run_envio_depois.py" \
     "            if ponte:
                 ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
-            if radar:
-                radar.enviar()
             t0 = relogio()
             frame = world.tick()
-" "            if radar:
-                radar.enviar()
-            t0 = relogio()
+" "            t0 = relogio()
             frame = world.tick()
             if ponte:
                 ponte.enviar()

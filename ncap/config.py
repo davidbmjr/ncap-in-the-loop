@@ -188,6 +188,44 @@ RADAR_VERSAO_COUNTRY_CODE = 0    # PROPOSTA: versão internacional (Tab. 24/25)
 TOL_RADAR = {"jitter_ms": 2.0, "media_rel": 0.01}
 EVIDENCIAS_ETAPA_4 = "validacao/evidencias/etapa-4"
 
+# --- ECU de AEB em software (Etapa 5; ncap/dut/) -----------------------------------------
+# O protocolo Euro NCAP avalia o resultado (evitar ou reduzir o impacto), não fixa os limiares
+# da ECU: todos os valores abaixo são PROPOSTA. Saídas no ncap/dbc/dut.dbc (0x0A0, 0x0A1).
+DBC_DUT = "ncap/dbc/dut.dbc"
+# PROPOSTA: alerta (FCW). Ordem de grandeza: o teste de confirmação de FCW da NHTSA cobra o
+# alerta com TTC >= 2,1 s para o alvo parado; aqui, com 0,5 s de folga.
+AEB_TTC_ALERTA_S = 2.6
+# PROPOSTA: frenagem parcial e total (TTC e desaceleração pedida). Cinemática do plano da
+# Etapa 5 (massa pontual, 8 m/s² de máximo, 0,1 s de latência, 0,2 s de subida): para sem
+# contato de 10 a 80 km/h (sobra ~2 m a 80). Com 6 m/s² bateria acima de ~70 km/h: a Etapa 6
+# mede a desaceleração real do CARLA. Conferido por test_ncap_aeb_logica (malha fechada).
+AEB_TTC_PARCIAL_S = 2.0       # PROPOSTA: s
+AEB_DECEL_PARCIAL = 4.0       # PROPOSTA: m/s²
+AEB_TTC_TOTAL_S = 1.4         # PROPOSTA: s
+AEB_DECEL_TOTAL = 9.8         # PROPOSTA: m/s² (~1 g = "frenagem máxima"; a bancada satura o pedal em 1)
+# PROPOSTA: meia largura do corredor à frente; cobre a sobreposição de 50 % (~0,95 m entre os
+# centros) e exclui a faixa vizinha (3,5 m).
+AEB_CORREDOR_MEIA_M = 1.5
+AEB_VREL_MIN_M_S = 0.25       # 1 LSB do Obj_VrelLong (radar.dbc): abaixo disso, "não se aproxima"
+# PROPOSTA: listas seguidas com o mesmo Obj_ID antes de um objeto poder disparar a frenagem
+# (objeto novo perto do T0 a 80 km/h; fantasma de uma lista só).
+AEB_CONFIRMAR_CICLOS = 2
+# PROPOSTA: ciclos do radar (de 80 ms, o pior da agenda) em que um alvo longe que saiu da lista
+# continua extrapolado; >= AEB_CONFIRMAR_CICLOS, para cobrir a troca de Obj_ID.
+AEB_COAST_CICLOS = 3
+# PROPOSTA: alvo que sai da lista a esta distância (extrapolada) ou menos = colisão iminente:
+# mantido até o ego parar. Maior que 1 ciclo de 80 ms a 80 km/h (1,8 m); a Etapa 4 mostrou o
+# alvo saindo da lista a ~1 m do contato.
+AEB_PERDA_PERTO_M = 2.0
+# PROPOSTA: ciclos do radar (de 80 ms) sem nenhuma lista -> degradado (não inicia frenagem).
+AEB_RADAR_AUSENTE_CICLOS = 3
+AEB_V_MIN_KMH = 5.0           # PROPOSTA: abaixo disto a ECU não inicia frenagem
+AEB_V_PARADO_KMH = 0.5        # PROPOSTA: ego parado (pelo 0x110, nunca pela aceleração)
+AEB_SEGURAR_PARADO_S = 2.0    # PROPOSTA: freio segurado com o ego parado, contado em quadros 0x110
+AEB_MEDIANA_ACEL = 5          # PROPOSTA: amostras válidas do LongAccel na mediana (só diagnóstico)
+AEB_STATUS_A_CADA = 10        # PROPOSTA: um 0x0A1 a cada 10 quadros 0x110 (100 ms, o ciclo do DBC)
+EVIDENCIAS_ETAPA_5 = "validacao/evidencias/etapa-5"
+
 # --- Validação visual (feat/gravacao-replay; fora do ROADMAP) ------------------------
 # --gravar ARQ: um nome sem diretório vai para esta pasta (fora do git, como todas as
 # evidências: a gravação é binária e se refaz rodando o run.py de novo). O caminho passado

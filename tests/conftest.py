@@ -1,5 +1,8 @@
 """Pytest session configuration — installs a carla stub so tests run without a live CARLA server.
 
+Marcador "vcan" (Etapa 5): precisa só do vcan0/vcan2 (canplayer, sem o CARLA); roda só com
+"pytest -m vcan".
+
 Marcador "carla" (Etapa 1): testes de integração que precisam do servidor do
 CARLA em localhost:2000 e do vcan. Rodam só com "pytest -m carla"; nesse caso
 o carla real é importado e o stub não é instalado. Sem o -m carla, esses
@@ -17,9 +20,16 @@ def _pede_carla(config):
     return re.search(r"(?<!not )\bcarla\b", expr) is not None
 
 
+def _pede_vcan(config):
+    expr = config.getoption("markexpr") or ""
+    return re.search(r"(?<!not )\bvcan\b", expr) is not None
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "carla: precisa do servidor do CARLA (localhost:2000) e do vcan; rode com pytest -m carla")
+    config.addinivalue_line(
+        "markers", "vcan: precisa do vcan0/vcan2 (sem o CARLA; Etapa 5, canplayer); rode com pytest -m vcan")
     if _pede_carla(config):
         import carla  # noqa: F401  (o real: falha aqui se o pacote não existir)
     else:
@@ -27,6 +37,11 @@ def pytest_configure(config):
 
 
 def pytest_collection_modifyitems(config, items):
+    pular_vcan = pytest.mark.skip(reason="precisa do vcan0/vcan2: rode com pytest -m vcan")
+    if not _pede_vcan(config):
+        for item in items:
+            if item.get_closest_marker("vcan") is not None:
+                item.add_marker(pular_vcan)
     if _pede_carla(config):
         return
     pular = pytest.mark.skip(reason="precisa do CARLA: rode com pytest -m carla")

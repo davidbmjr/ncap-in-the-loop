@@ -13,7 +13,7 @@ Nunca pula em silêncio: toda linha com a palavra "mutante" (fora a definição 
 tem que cair numa chamada analisada; a que não cair, ou que o bash não conseguir avaliar,
 é listada e o script sai com 1.
 
-Uso:  python validacao/conferir_mutantes.py [validacao/etapa-1.sh ...]   (padrão: etapa-1..4)
+Uso:  python validacao/conferir_mutantes.py [validacao/etapa-1.sh ...]   (padrão: etapa-1..5)
 Saída: 0 tudo certo; 1 trecho ausente/repetido ou chamada não analisada.
 """
 import os
@@ -23,7 +23,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = "/WORK_MUTANTES"
-PADRAO = ["validacao/etapa-%d.sh" % n for n in (1, 2, 3, 4)]
+PADRAO = ["validacao/etapa-%d.sh" % n for n in (1, 2, 3, 4, 5)]
 # funções auxiliares que um wrapper pode chamar: viram no-op
 STUBS = "\n".join("%s() { :; }" % f for f in (
     "negativo_pytest", "negativo", "esperar", "pytest_com", "falha", "ok", "pulado", "so_falha"))
@@ -35,7 +35,8 @@ DEF_FUNCAO = re.compile(r"^\s*([A-Za-z_][A-Za-z_0-9]*)\s*\(\)\s*\{")
 
 
 def sintaxe_ok(texto):
-    r = subprocess.run(["bash", "-n"], input=texto, capture_output=True, text=True)
+    # bytes: a mensagem de erro do bash -n pode cortar um caractere UTF-8 no meio (só o código importa)
+    r = subprocess.run(["bash", "-n"], input=texto.encode("utf-8"), capture_output=True)
     return r.returncode == 0
 
 

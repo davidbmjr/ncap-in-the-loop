@@ -386,6 +386,23 @@ def comparar(a, b, dir_a=None, dir_b=None):
     return {"iguais": len(problemas) == 0 and len(iguais) > 0, "casos_iguais": iguais, "problemas": problemas}
 
 
+def anotar(dir_saida, comparacao, outro):
+    """Grava no matriz.json de DIR a reprodutibilidade (--comparar --anotar) e refaz o HTML."""
+    from ncap import relatorio_html
+    dados = carregar(dir_saida)
+    n = len({l["caso"] for l in dados["linhas"]})
+    dados["reprodutibilidade"] = {
+        "execucoes": 2, "identicas": comparacao["iguais"], "casos": n,
+        "casos_iguais": len(comparacao["casos_iguais"]), "casos_diferentes": len(comparacao["problemas"]),
+        "comparado_com": os.path.basename(os.path.normpath(outro)),
+        "criterio": "mesmo veredito e mesma assinatura (hash da série de velocidade e da distância final)",
+        "data": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}
+    with open(os.path.join(dir_saida, "matriz.json"), "w", encoding="utf-8") as f:
+        json.dump(dados, f, ensure_ascii=False, indent=1)
+    with open(os.path.join(dir_saida, "matriz.html"), "w", encoding="utf-8") as f:
+        f.write(relatorio_html.gerar(dados))
+
+
 # --- linha de comando -----------------------------------------------------------------------
 
 def argumentos(argv=None):
@@ -395,6 +412,8 @@ def argumentos(argv=None):
     p.add_argument("--ecus", nargs="+", choices=("nenhuma", "software", "externa"), default=list(config.MATRIZ_ECUS))
     p.add_argument("--comparar", nargs=2, metavar=("DIR_A", "DIR_B"),
                    help="compara duas execuções (vereditos e resultado bit a bit) e sai")
+    p.add_argument("--anotar", action="store_true",
+                   help="com --comparar: grava a reprodutibilidade no matriz.json/html das duas execuções")
     p.add_argument("--host", default=config.HOST)
     p.add_argument("--porta", type=int, default=config.PORTA)
     p.add_argument("extra", nargs="*", help="argumentos repassados ao run.py (depois de --)")
@@ -410,6 +429,10 @@ def main(argv=None, log=print):
         for pr in c["problemas"]:
             log("  DIFERENTE: %s" % pr)
         log("RESULTADO: %s" % ("as duas execuções são idênticas" if c["iguais"] else "as execuções diferem"))
+        if op.anotar:
+            anotar(da, c, db)
+            anotar(db, c, da)
+            log("reprodutibilidade gravada nos relatórios de %s e %s" % (da, db))
         return 0 if c["iguais"] else 1
     extra = list(op.extra) + ["--host", op.host, "--porta", str(op.porta)]
     saida = os.path.abspath(op.saida)

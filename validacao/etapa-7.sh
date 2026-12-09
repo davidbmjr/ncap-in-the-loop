@@ -167,6 +167,19 @@ mutante ncap/relatorio_html.py "${WORK}/html_d1_vermelha.py" \
 negativo_pytest "D1 sem vermelho no relatório (mutante: selo vermelho na D1)" html_d1_vermelha \
     "test_d1_reprovada_nao_muda_a_situacao_nem_o_codigo" "${T_MATRIZ}" RELATORIO_HTML_PATH="${WORK}/html_d1_vermelha.py"
 
+mutante ncap/relatorio_html.py "${WORK}/html_cartao_todas.py" \
+    '    com = [l for l in linhas if l["ecu"] != "nenhuma" and l["velocidade_kmh"] in validas]' \
+    '    com = [l for l in linhas if l["ecu"] != "nenhuma"]'
+negativo_pytest "cartões com o denominador das velocidades válidas (mutante: todas as 15 no denominador)" html_cartao_todas \
+    "test_cartoes_usam_as_velocidades_validas_como_denominador test_cartao_de_reducao_so_aparece_quando_ha_reducao" \
+    "${T_MATRIZ}" RELATORIO_HTML_PATH="${WORK}/html_cartao_todas.py"
+
+mutante ncap/relatorio_html.py "${WORK}/html_grafico_cheio.py" \
+    "                    if invalido else 'fill=\"%s\"' % cor)" \
+    "                    if False else 'fill=\"%s\"' % cor)"
+negativo_pytest "colunas do limite da bancada hachuradas no gráfico (mutante: cor cheia como as válidas)" html_grafico_cheio \
+    "test_grafico_marca_as_colunas_do_limite_da_bancada" "${T_MATRIZ}" RELATORIO_HTML_PATH="${WORK}/html_grafico_cheio.py"
+
 echo; echo "== 2. trechos dos mutantes dos etapa-1..7.sh (o config.py mudou; a regressão depende deles)"
 "${PY}" validacao/conferir_mutantes.py > "${EVID}/conferir_mutantes.txt" 2>&1
 rc=$?; tail -3 "${EVID}/conferir_mutantes.txt"
@@ -214,9 +227,11 @@ elif porta_aberta && ip link show dev vcan0 > /dev/null 2>&1 && ip link show dev
     RC_M2=$?; tail -4 "${EVID}/matriz-2.txt" | sed 's/^/  /'
     esperar "matriz 2 (python -m ncap.matriz): todos os casos esperados ou limite da bancada (rc=${RC_M2})" test "${RC_M2}" -eq 0
 
-    "${PY}" -m ncap.matriz --comparar "${M1}" "${M2}" > "${EVID}/comparacao.txt" 2>&1
+    "${PY}" -m ncap.matriz --comparar "${M1}" "${M2}" --anotar > "${EVID}/comparacao.txt" 2>&1
     RC_CMP=$?; sed 's/^/  /' "${EVID}/comparacao.txt" | head -20
     esperar "Pronto quando: a segunda execução dá os mesmos vereditos, bit a bit (rc=${RC_CMP})" test "${RC_CMP}" -eq 0
+    esperar "relatório do cliente (matriz-1/matriz.html) com a reprodutibilidade: '2 execuções independentes, resultado idêntico bit a bit'" \
+        grep -q "2 execuções independentes, resultado idêntico bit a bit (30 de 30 casos)" "${M1}/matriz.html"
 
     # negativo com os dados reais: a matriz 2 com um caso alterado tem que diferir
     neg_real() {

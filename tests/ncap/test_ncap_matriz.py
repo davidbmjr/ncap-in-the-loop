@@ -234,7 +234,7 @@ def test_html_tem_data_protocolo_commit_e_os_dois_lados(tmp_path):
     _, saida = _rodar(tmp_path, "h", res, vs)
     dados = matriz.carregar(saida)
     html = rel.gerar(dados)
-    assert dados["data"] in html and "4.3.1" in html
+    assert rel.data_legivel(dados["data"]) in html and "4.3.1" in html
     assert (dados["commit"] or "desconhecido") in html
     assert "Sem a ECU" in html and "Com a ECU" in html and "limite da bancada" in html
     assert "parou a" in html and "impacto a" in html
@@ -246,3 +246,93 @@ def test_html_escapa_o_texto_dos_motivos():
     linha = matriz.linha_do_caso(50.0, "nenhuma", 8, r)
     html = rel.gerar({"linhas": [linha], "resumo": matriz.resumo([linha], [50.0], ["nenhuma"])})
     assert "<script>alert" not in html and "&lt;script&gt;" in html
+
+
+# --- ajustes depois da parada com o servidor (cartões, gráfico, data, D1, reprodutibilidade) -----
+
+def _matriz_com_limite(tmp_path, nome="m", reduzida=False):
+    """15 velocidades; 70, 75 e 80 km/h no limite da bancada nas duas colunas (como na parada de 2026-12-09)."""
+    vs = list(config.MATRIZ_VELOCIDADES)
+    res = _resultados_bons(vs)
+    for v in (70.0, 75.0, 80.0):
+        res[(v, "nenhuma")] = (8, json_run("inválido", lat=0.12, serie_v=[v, v + 0.5]))
+        res[(v, "software")] = (8, json_run("inválido", v_imp=None, cheia=False, lat=0.08, ecu=True,
+                                            serie_v=[v, v / 2, 0.0]))
+    if reduzida:
+        res[(65.0, "software")] = (7, json_run(v_imp=12.0, cheia=False, ecu=True, serie_v=[65.0, 30.0, 12.0]))
+    _, saida = _rodar(tmp_path, nome, res, vs)
+    return matriz.carregar(saida), saida
+
+
+def test_cartoes_usam_as_velocidades_validas_como_denominador(tmp_path):
+    dados, _ = _matriz_com_limite(tmp_path)
+    c = [(n, l.replace("\u00a0", " ")) for n, l in rel.cartoes(dados["linhas"], dados["resumo"])]
+    assert c[0] == ("12 de 12", "colisões evitadas com a ECU (velocidades válidas)")
+    assert c[1] == ("12 de 12", "batidas em velocidade cheia sem a ECU (referência)")
+    assert c[2] == ("3", "velocidades fora da validade: limite da bancada (70–80 km/h)")
+    assert len(c) == 3                                   # sem redução: o cartão não aparece
+    html = rel.gerar(dados)
+    assert "12 de 12" in html and "15 de 15" not in html and "70–80\u00a0km/h" in html
+
+
+def test_cartao_de_reducao_so_aparece_quando_ha_reducao(tmp_path):
+    dados, _ = _matriz_com_limite(tmp_path, reduzida=True)
+    c = dict((l, n) for n, l in rel.cartoes(dados["linhas"], dados["resumo"]))
+    assert c["colisões evitadas com a ECU (velocidades válidas)"] == "11 de 12"
+    assert c["com a ECU, impacto com redução de velocidade (velocidades válidas)"] == "1 de 12"
+
+
+def test_faixas_de_velocidade():
+    assert rel.faixas([80.0, 70.0, 75.0]) == "70–80\u00a0km/h"
+    assert rel.faixas([10.0, 70.0, 75.0]) == "10 e 70–75\u00a0km/h"
+    assert rel.faixas([60.0]) == "60\u00a0km/h"
+
+
+def test_grafico_marca_as_colunas_do_limite_da_bancada(tmp_path):
+    dados, _ = _matriz_com_limite(tmp_path)
+    svg = rel.grafico(dados["linhas"], dados["resumo"]["velocidades"])
+    # 3 velocidades x 2 colunas hachuradas, e uma marca "limite da bancada" por velocidade
+    assert svg.count('class="limite-bancada"') == 6
+    assert svg.count('class="marca-limite"') == 3
+    assert svg.count("(inválido: limite da bancada)") == 3      # as barras de impacto (sem a ECU)
+    # as válidas continuam com a cor cheia
+    assert svg.count('fill="%s"' % rel.COR["serie_sem"]) == 12
+
+
+def test_data_legivel():
+    assert rel.data_legivel("2026-12-09T13:16:05-03:00") == "09/12/2026, 13:16"
+    assert rel.data_legivel(None) == "—"
+
+
+def test_d1_em_uma_linha_com_a_tabela_recolhida(tmp_path):
+    dados, _ = _matriz_com_limite(tmp_path)
+    html = rel.gerar(dados)
+    d1 = html.split("tempo do laço (D1)")[1]
+    assert "p99 do laço de 1,30\u00a0ms a 1,30\u00a0ms; máximo de 4,00\u00a0ms em 30 casos." in d1
+    assert d1.index("<details>") < d1.index('<table class="info">')
+
+
+def test_comparar_anotar_grava_a_reprodutibilidade_no_relatorio(tmp_path):
+    vs = [50.0, 80.0]
+    _, a = _rodar(tmp_path, "a", _resultados_bons(vs), vs)
+    _, b = _rodar(tmp_path, "b", _resultados_bons(vs), vs)
+    assert "não conferida" in open(os.path.join(a, "matriz.html"), encoding="utf-8").read()
+    assert matriz.main(["--comparar", a, b, "--anotar"], log=lambda *x: None) == 0
+    for d in (a, b):
+        r = matriz.carregar(d)["reprodutibilidade"]
+        assert r["identicas"] and r["casos_iguais"] == 4 and r["casos"] == 4
+        assert ("2 execuções independentes, resultado idêntico bit a bit (4 de 4 casos)"
+                in open(os.path.join(d, "matriz.html"), encoding="utf-8").read())
+
+
+def test_comparar_sem_anotar_nao_mexe_nos_relatorios(tmp_path):
+    vs = [50.0]
+    _, a = _rodar(tmp_path, "a", _resultados_bons(vs), vs)
+    _, b = _rodar(tmp_path, "b", _resultados_bons(vs), vs)
+    matriz.main(["--comparar", a, b], log=lambda *x: None)
+    assert "reprodutibilidade" not in matriz.carregar(a)
+
+
+def test_reprodutibilidade_diferente_aparece_no_texto():
+    t = rel.texto_reprodutibilidade({"execucoes": 2, "identicas": False, "casos": 30, "casos_diferentes": 2})
+    assert "2 de 30 casos diferentes" in t

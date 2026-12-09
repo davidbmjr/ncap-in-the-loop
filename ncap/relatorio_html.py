@@ -57,6 +57,7 @@ td.sep,th.sep{border-left:2px solid %(grade)s}
 .legenda{display:flex;gap:18px;font-size:12.5px;color:%(texto2)s;margin:6px 0}
 .legenda i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 ul.limites li{margin-bottom:6px}
+details summary{cursor:pointer;margin:4px 0}
 footer{margin-top:28px;color:%(texto2)s;font-size:12px}
 @media print{body{background:#fff}main{box-shadow:none;margin:0;max-width:none;padding:0}
  h2{break-after:avoid}tr{break-inside:avoid}}
@@ -155,7 +156,7 @@ def freio(linha):
 def grafico(linhas, velocidades):
     """Barras agrupadas: velocidade de impacto sem e com a ECU (0 = evitou). <title> = tooltip."""
     por = {(l["velocidade_kmh"], l["ecu"] != "nenhuma"): l for l in linhas}
-    w, h, m_esq, m_inf, m_sup = 1000, 260, 44, 34, 12
+    w, h, m_esq, m_inf, m_sup = 1000, 280, 44, 34, 30
     largura = (w - m_esq - 10) / max(1, len(velocidades))
     vmax = max([config.CCRS_VELOCIDADE_MAX_KMH] + [l.get("v_impacto_kmh") or 0 for l in linhas])
     topo = 10 * (int(vmax) // 10 + 1)
@@ -169,9 +170,17 @@ def grafico(linhas, velocidades):
         el.append('<text x="%d" y="%.1f" text-anchor="end" fill="%s">%d</text>' % (m_esq - 6, y + 4, COR["texto2"], t))
     el.append('<text x="10" y="%d" fill="%s" transform="rotate(-90 10 %d)" text-anchor="middle">km/h no impacto</text>'
               % ((y0 + m_sup) // 2, COR["texto2"], (y0 + m_sup) // 2))
+    el.append('<defs><pattern id="hachura" width="6" height="6" patternUnits="userSpaceOnUse" '
+              'patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/>'
+              '<line x1="0" y1="0" x2="0" y2="6" stroke="#9a9a9a" stroke-width="2"/></pattern></defs>')
     barra = min(16.0, largura / 2 - 3)
     for i, v in enumerate(velocidades):
         cx = m_esq + largura * (i + 0.5)
+        limite_v = any((por.get((v, c)) or {}).get("situacao") == "limite_bancada" for c in (False, True))
+        if limite_v:   # a marca sobre o grupo: o resultado não vale
+            el.append('<text class="marca-limite" x="%.1f" y="%d" text-anchor="middle" fill="%s" font-size="9">'
+                      'limite da</text><text x="%.1f" y="%d" text-anchor="middle" fill="%s" font-size="9">bancada</text>'
+                      % (cx, m_sup - 16, COR["texto2"], cx, m_sup - 6, COR["texto2"]))
         for j, com in enumerate((False, True)):
             l = por.get((v, com))
             x = cx - barra - 1 if j == 0 else cx + 1
@@ -180,23 +189,95 @@ def grafico(linhas, velocidades):
             if l is None:
                 continue
             vi = l.get("v_impacto_kmh")
+            invalido = l.get("situacao") == "limite_bancada"
+            # limite da bancada: só o contorno na cor da série, preenchido com a hachura e esmaecido
+            pint = ('class="limite-bancada" fill="url(#hachura)" stroke="%s" stroke-width="1.5" opacity="0.6"' % cor
+                    if invalido else 'fill="%s"' % cor)
             if vi is None:
                 desc = "%g km/h %s: %s" % (v, rot, texto_selo(l) + ("" if l.get("distancia_final_m") is None
                                                                      else ", parou a %.2f m" % l["distancia_final_m"]))
-                el.append('<g><title>%s</title><rect x="%.1f" y="%.1f" width="%.1f" height="3" rx="1" fill="%s"/>'
+                el.append('<g><title>%s</title><rect x="%.1f" y="%.1f" width="%.1f" height="3" rx="1" %s/>'
                           '<text x="%.1f" y="%.1f" text-anchor="middle" fill="%s" font-size="9">0</text></g>' % (
-                              escape(desc), x, y0 - 3, barra, cor, x + barra / 2, y0 - 6, COR["texto2"]))
+                              escape(desc), x, y0 - 3, barra, pint, x + barra / 2, y0 - 6, COR["texto2"]))
                 continue
             alt = max(1.0, vi * esc)
             desc = "%g km/h %s: %s, impacto a %.1f km/h" % (v, rot, texto_selo(l), vi)
-            el.append('<g><title>%s</title><rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="2" fill="%s"/></g>'
-                      % (escape(desc), x, y0 - alt, barra, alt, cor))
+            el.append('<g><title>%s</title><rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="2" %s/></g>'
+                      % (escape(desc + (" (inválido: limite da bancada)" if invalido else "")), x, y0 - alt, barra,
+                         alt, pint))
         el.append('<text x="%.1f" y="%d" text-anchor="middle" fill="%s">%g</text>' % (cx, y0 + 16, COR["texto2"], v))
     el.append('<line x1="%d" x2="%d" y1="%d" y2="%d" stroke="#999"/>' % (m_esq, w - 10, y0, y0))
     el.append('<text x="%d" y="%d" text-anchor="middle" fill="%s">velocidade de teste (km/h)</text>' % (
         (w + m_esq) // 2, h - 2, COR["texto2"]))
     el.append("</svg>")
     return "".join(el)
+
+
+def data_legivel(iso):
+    """'2026-12-09T13:16:05-03:00' -> '09/12/2026, 13:16' (o texto original se não for ISO)."""
+    import datetime
+    try:
+        d = datetime.datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return iso or "—"
+    return d.strftime("%d/%m/%Y, %H:%M")
+
+
+def faixas(velocidades):
+    """[70, 75, 80] -> '70–80 km/h'; [10, 70, 75] -> '10 e 70–75 km/h' (passo do protocolo)."""
+    vs = sorted(velocidades)
+    grupos = []
+    for v in vs:
+        if grupos and abs(v - grupos[-1][-1] - config.CCRS_VELOCIDADE_PASSO_KMH) < 1e-9:
+            grupos[-1].append(v)
+        else:
+            grupos.append([v])
+    partes = ["%g" % g[0] if len(g) == 1 else "%g–%g" % (g[0], g[-1]) for g in grupos]
+    texto = partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + " e " + partes[-1]
+    return texto + "\u00a0km/h"     # sem quebra antes da unidade
+
+
+def cartoes(linhas, res):
+    """[(número, rótulo)] do topo. Os denominadores são as velocidades VÁLIDAS (as duas colunas
+    aprovado/reprovado); as do limite da bancada ganham um cartão próprio."""
+    validas = set(res.get("velocidades_validas") or [])
+    com = [l for l in linhas if l["ecu"] != "nenhuma" and l["velocidade_kmh"] in validas]
+    sem = [l for l in linhas if l["ecu"] == "nenhuma" and l["velocidade_kmh"] in validas]
+    ok = lambda l: l.get("situacao") == "esperado"
+    evitadas = sum(1 for l in com if ok(l) and l.get("veredito") == "aprovado")
+    reduzidas = sum(1 for l in com if ok(l) and l.get("veredito") == "reprovado")
+    batidas = sum(1 for l in sem if ok(l))
+    c = [("%d de %d" % (evitadas, len(com)), "colisões evitadas com a ECU (velocidades válidas)")]
+    if reduzidas:
+        c.append(("%d de %d" % (reduzidas, len(com)), "com a ECU, impacto com redução de velocidade (velocidades válidas)"))
+    c.append(("%d de %d" % (batidas, len(sem)), "batidas em velocidade cheia sem a ECU (referência)"))
+    limite = sorted({l["velocidade_kmh"] for l in linhas if l.get("situacao") == "limite_bancada"} - validas)
+    if limite:
+        c.append(("%d" % len(limite), "velocidade%s fora da validade: limite da bancada (%s)" % (
+            "" if len(limite) == 1 else "s", faixas(limite))))
+    return c
+
+
+def resumo_d1(linhas):
+    """Uma linha: a faixa do p99 do laço e o máximo de todos os casos (só informação)."""
+    p99 = [l["laco_p99_ms"] for l in linhas if l.get("laco_p99_ms") is not None]
+    mx = [l["laco_max_ms"] for l in linhas if l.get("laco_max_ms") is not None]
+    if not p99:
+        return "sem medição do laço"
+    fora = sum(1 for l in linhas if l.get("d1_ok") is False)
+    return "p99 do laço de %s a %s; máximo de %s em %d casos%s." % (
+        _f(min(p99), 2, " ms"), _f(max(p99), 2, " ms"), _f(max(mx), 2, " ms") if mx else "—", len(p99),
+        "" if not fora else "; %d fora do critério (informativo)" % fora)
+
+
+def texto_reprodutibilidade(r):
+    if not r:
+        return "não conferida neste relatório"
+    if r.get("identicas"):
+        return "%d execuções independentes, resultado idêntico bit a bit (%d de %d casos)" % (
+            r.get("execucoes", 2), r.get("casos_iguais", 0), r.get("casos", 0))
+    return "%d execuções independentes: %d de %d casos diferentes (veredito ou resultado bit a bit)" % (
+        r.get("execucoes", 2), r.get("casos_diferentes", 0), r.get("casos", 0))
 
 
 def _uso(u):
@@ -218,8 +299,6 @@ def gerar(dados):
     commit = dados.get("commit") or "desconhecido"
     if dados.get("commit_modificado"):
         commit += " (com modificações locais)"
-    n_v = len(velocidades)
-    sem, com = res.get("sem_ecu") or {}, res.get("com_ecu") or {}
 
     o = ['<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">',
          '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -229,23 +308,19 @@ def gerar(dados):
              "Resultado de bancada, não oficial.</p>" % (escape(prot.get("nome", "")), escape(prot.get("versao", "")),
                                                          escape(prot.get("data", ""))))
     o.append('<dl class="meta">')
-    for dt, dd in (("Data", dados.get("data")), ("Protocolo", "v%s (%s)" % (prot.get("versao"), prot.get("data"))),
+    for dt, dd in (("Data", data_legivel(dados.get("data"))), ("Protocolo", "v%s (%s)" % (prot.get("versao"), prot.get("data"))),
                    ("Equipamento sob teste", dados.get("dut")), ("Versão (commit)", commit),
                    ("Ensaio", dados.get("ensaio")), ("Simulador", "%s, %s" % (banc.get("simulador"), banc.get("mapa"))),
                    ("Passo", "%s, %s" % (_f(banc.get("passo_ms"), 0, " ms"), banc.get("modo") or "")),
                    ("Barramentos", banc.get("barramentos")),
                    ("Máquina", maq.get("fonte") or "—"),
-                   ("Servidor no ar", "%s → %s" % (_uso(uso.get("inicio")), _uso(uso.get("fim"))))):
+                   ("Servidor no ar", "%s → %s" % (_uso(uso.get("inicio")), _uso(uso.get("fim")))),
+                   ("Reprodutibilidade", texto_reprodutibilidade(dados.get("reprodutibilidade")))):
         o.append("<dt>%s</dt><dd>%s</dd>" % (escape(dt), escape(str(dd if dd is not None else "—"))))
     o.append("</dl>")
 
     o.append('<div class="cards">')
-    for n, l in (("%d de %d" % (com.get("evitadas", 0), com.get("n", 0)), "colisões evitadas com a ECU"),
-                 ("%d" % com.get("reduzidas", 0), "com a ECU, impacto com redução de velocidade"),
-                 ("%d de %d" % (sem.get("batidas_velocidade_cheia", 0), sem.get("n", 0)),
-                  "sem a ECU, batidas em velocidade cheia (referência)"),
-                 ("%d de %d" % (len(res.get("velocidades_validas") or []), n_v),
-                  "velocidades com o ensaio válido nas duas colunas")):
+    for n, l in cartoes(linhas, res):
         o.append('<div class="card"><div class="n">%s</div><div class="l">%s</div></div>' % (escape(n), escape(l)))
     o.append("</div>")
     if res.get("falhas") or res.get("faltando"):
@@ -281,7 +356,9 @@ def gerar(dados):
 
     o.append("<h2>Velocidade de impacto</h2>")
     o.append('<div class="legenda"><span><i style="background:%s"></i>sem a ECU</span>'
-             '<span><i style="background:%s"></i>com a ECU</span><span>0 = parou sem contato</span></div>'
+             '<span><i style="background:%s"></i>com a ECU</span><span>0 = parou sem contato</span>'
+             '<span><i style="background:repeating-linear-gradient(45deg,#fff 0 2px,#9a9a9a 2px 4px);'
+             'border:1px solid #9a9a9a"></i>hachurado = limite da bancada (inválido, só informativo)</span></div>'
              % (COR["serie_sem"], COR["serie_com"]))
     o.append(grafico(linhas, velocidades))
 
@@ -313,6 +390,8 @@ def gerar(dados):
     o.append("<h2>Informação técnica: tempo do laço (D1)</h2>")
     o.append('<p class="nota">Só informação. No modo do ensaio, o relógio não muda o veredito. O critério da '
              "bancada para o tempo real é um p99 do laço abaixo de 7 ms.</p>")
+    o.append("<p>%s</p>" % escape(resumo_d1(linhas)))
+    o.append('<details><summary class="nota">Tabela por caso</summary>')
     o.append('<table class="info"><thead><tr><th>Caso</th><th class="num">p99 do laço</th><th class="num">Máximo</th>'
              '<th>D1</th><th class="num">Servidor no ar</th></tr></thead><tbody>')
     for l in sorted(linhas, key=lambda x: (x["velocidade_kmh"], x["ecu"] != "nenhuma")):
@@ -321,7 +400,7 @@ def gerar(dados):
             escape(l["caso"]), _f(l.get("laco_p99_ms"), 2, " ms"), _f(l.get("laco_max_ms"), 2, " ms"),
             "—" if d1 is None else ("dentro" if d1 else "fora (informativo)"),
             "—" if l.get("servidor_no_ar_s") is None else _f(l["servidor_no_ar_s"] / 60.0, 1, " min")))
-    o.append("</tbody></table>")
+    o.append("</tbody></table></details>")
     o.append("<footer>Gerado por ncap-in-the-loop (python -m ncap.matriz). Os dados completos estão em matriz.json e "
              "matriz.csv, e o relatório de cada caso no JSON do caso.</footer>")
     o.append("</main></body></html>")

@@ -237,7 +237,7 @@ São três demonstrações, da mais curta à mais completa. Todas usam o servido
 
 > O `demo_ccrs.sh` e o `demo_matriz.sh` fazem tudo sozinhos, explicando cada passo e esperando um ENTER entre eles. Abaixo de cada demonstração estão os comandos equivalentes, para rodar à mão.
 
-### Demo 1 — CCRs a 50 km/h: sem a ECU × com a ECU (~3 min)
+### Demo 1 — CCRs a 50 km/h: sem a ECU × com a ECU (~1,5 min)
 
 ```bash
 conda activate n4s_env
@@ -272,9 +272,9 @@ python -m ncap.replay demo-com-ecu-50 --fator 0.5 --a-partir t0
 As gravações e os relatórios (`demo-...-50.json`) vão para `validacao/evidencias/gravacoes/` (fora do git, ~1 MB cada).
 </details>
 
-> O `--visual` e a gravação **não mudam o resultado do teste**: a série inteira do CCRs é idêntica com e sem eles. A renderização só deixa cada passo mais lento no relógio (~14 ms em vez de ~1 ms), e por isso as medições de desempenho nunca usam o servidor com janela.
+> O `--visual` e a gravação **não mudam o resultado do teste**, com e sem a ECU: a série inteira do CCRs é idêntica com e sem eles (no CCRs 50 com a ECU, a mesma assinatura bit a bit, `874b761ef7ac48d8`, com e sem `--visual`). A renderização só deixa cada passo mais lento no relógio (~14 ms em vez de ~1 ms), e por isso as medições de desempenho nunca usam o servidor com janela.
 
-### Demo 2 — a variação de velocidades na tela (~3 min)
+### Demo 2 — a variação de velocidades na tela (~1,5 min)
 
 ```bash
 ./ncap/demo_matriz.sh --visual                    # padrão: 20, 50 e 75 km/h
@@ -295,7 +295,7 @@ python -m ncap.run --cenario ccrs --velocidade 75 --ecu software --visual
 ```
 </details>
 
-### Demo 3 — a matriz completa e o relatório do cliente (~2 min, sem janela)
+### Demo 3 — a matriz completa e o relatório do cliente (~2 min, ou ~4 min com `--comparar`; sem janela)
 
 ```bash
 ./ncap/demo_matriz.sh                 # roda a matriz e abre o relatório
@@ -375,7 +375,7 @@ python -m ncap.repeticoes --velocidade 50 --n 5 --ecu software
 python -m ncap.matriz --saida validacao/evidencias/matriz-a
 NCAP_MATRIZ_CARLA=1 python -m pytest -m carla tests/ncap/test_ncap_matriz_carla.py -k ccrs   # a mesma matriz, como pytest
 ```
-Veja a [Demo 3](#demo-3--a-matriz-completa-e-o-relatório-do-cliente-2-min-sem-janela) para o relatório e a comparação.
+Veja a [Demo 3](#demo-3--a-matriz-completa-e-o-relatório-do-cliente-2-min-ou-4-min-com---comparar-sem-janela) para o relatório e a comparação.
 
 ### Experimento #6 — desempenho e frenagem (opcional)
 

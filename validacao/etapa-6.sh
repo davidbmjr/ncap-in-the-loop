@@ -356,8 +356,11 @@ captura() {
 na_tomada_json() { [[ "$("${PY}" -c 'import json, sys
 r = json.load(open(sys.argv[1]))
 m = r.get("maquina") or {}
-ini, fim = (m.get("inicio") or {}), (m.get("fim") or {})
-print(ini.get("fonte") == "tomada" and fim.get("fonte") in (None, "tomada") and not m.get("mudancas"))' "$1" 2>/dev/null)" == True ]]; }
+if "fonte" in m:      # JSON do run.py: um estado só (o do início)
+    print(m["fonte"] == "tomada")
+else:                 # resumos do medir_desempenho/latencia_carga: início e fim
+    ini, fim = (m.get("inicio") or {}), (m.get("fim") or {})
+    print(ini.get("fonte") == "tomada" and fim.get("fonte") in (None, "tomada") and not m.get("mudancas"))' "$1" 2>/dev/null)" == True ]]; }
 if [[ "${SEM_CARLA:-0}" == 1 ]]; then
     pulado "SEM_CARLA=1: D1 com a ECU, frenagem, CCRs com a ECU, repetições e latência com carga não rodaram (só para desenvolvimento; não vale como validação)"
 elif servidor_com_janela; then

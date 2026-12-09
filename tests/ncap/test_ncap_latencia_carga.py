@@ -3,6 +3,8 @@ import io
 import json
 import os
 
+import sys
+
 import pytest
 
 from ncap.dut import carga, latencia_carga as lc
@@ -90,6 +92,26 @@ def test_comando_da_carga_do_carla_cabe_na_reta():
     assert op.realtime and op.sem_ponte and op.sem_radar and op.ecu == "nenhuma"
     assert run.reta_exigida_m(op) < 440.0          # a melhor reta do Town04 tem ~447 m
     assert op.passos * config.PASSO_S >= 5000 * config.PASSO_S + 15
+
+
+def test_comando_da_carga_e_sem_buffer():
+    """Rodada completa de 2026-12-09: sem -u, o "medindo" do ncap.run só chegava pelo pipe no fim
+    (~70 s) e a espera de 60 s desistia ("não começou a medir")."""
+    cmd = lc.comando_carla(5000, "/x")
+    assert cmd[:2] == [sys.executable, "-u"]
+
+
+@pytest.mark.parametrize("flags,chega", [(["-u"], True), ([], False)])
+def test_esperar_linha_so_ve_o_medindo_de_um_filho_sem_buffer(flags, chega):
+    import subprocess
+    from ncap.dut import processo
+    p = subprocess.Popen([sys.executable] + flags + ["-c", "import time; print('medindo 1 passo'); time.sleep(3)"],
+                         stdout=subprocess.PIPE, text=True)
+    try:
+        assert processo.esperar_linha(p, "medindo", 1.5) is chega
+    finally:
+        p.kill()          # o filho que este teste criou
+        p.communicate()
 
 
 def test_condicao_desconhecida_e_recusada():

@@ -177,7 +177,7 @@ mutante ncap/radar.py "${WORK}/radar_perde_ciclos.py" \
     "        return agenda(j, self.passo, self.ciclo_objetos), agenda(j, self.passo, self.ciclo_estado)" \
     "        return agenda(j, self.passo, self.ciclo_objetos) and self.meas % 10 != 9, agenda(j, self.passo, self.ciclo_estado)"
 negativo_pytest "agenda sem ciclo perdido (mutante: perde 1 ciclo em 10)" radar_perde_ciclos \
-    "test_agenda_sem_ciclo_perdido_intervalos_nominais_70_80_e_meas_counter test_distancia_decodificada_segue_a_real_do_passo_em_que_foi_gerada test_run_ccrs_publica_o_radar_e_ao_passo_ve_o_estado_gerado" \
+    "test_agenda_sem_ciclo_perdido_intervalos_nominais_70_80_e_meas_counter test_distancia_decodificada_segue_a_real_do_passo_em_que_foi_gerada test_run_ccrs_publica_o_radar_e_ao_passo_ve_o_estado_gerado test_run_lista_do_radar_sai_antes_do_0x110_do_mesmo_passo" \
     "${RADAR_TESTES}" RADAR_PATH="${WORK}/radar_perde_ciclos.py"
 mutante ncap/radar.py "${WORK}/radar_ciclo_90.py" \
     "        self.ciclo_objetos = config.RADAR_CICLO_OBJETOS_MS" "        self.ciclo_objetos = 90"
@@ -209,7 +209,8 @@ mutante ncap/run.py "${WORK}/run_sem_envio_radar.py" \
                 radar.enviar()
 " ""
 negativo_pytest "o run.py envia o radar a cada passo (mutante: não envia)" run_sem_envio_radar \
-    "test_run_ccrs_publica_o_radar_e_ao_passo_ve_o_estado_gerado" "${RADAR_TESTES}" RUN_PATH="${WORK}/run_sem_envio_radar.py"
+    "test_run_ccrs_publica_o_radar_e_ao_passo_ve_o_estado_gerado test_run_lista_do_radar_sai_antes_do_0x110_do_mesmo_passo" \
+    "${RADAR_TESTES}" RUN_PATH="${WORK}/run_sem_envio_radar.py"
 mutante ncap/run.py "${WORK}/run_sem_codigo_10.py" \
     "        if not op.sem_radar and not radar_mod.dbc_existe():" "        if False:"
 negativo_pytest "radar.dbc ausente sai com 10 antes do servidor (mutante: não confere)" run_sem_codigo_10 \

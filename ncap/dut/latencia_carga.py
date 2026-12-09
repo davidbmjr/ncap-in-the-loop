@@ -45,7 +45,8 @@ def comando_reproduzir(n, pasta):
 
 def comando_carla(n, pasta):
     passos = n + 2000            # cobre o canplayer (n x 10 ms) e a subida da ECU
-    return [sys.executable, "-m", "ncap.run", "--cenario", "andando", "--velocidade-max", "%g" % VELOCIDADE_CARGA_KMH,
+    # -u: o "medindo" tem que chegar pelo pipe na hora (com buffer, só chega quando o run termina)
+    return [sys.executable, "-u", "-m", "ncap.run", "--cenario", "andando", "--velocidade-max", "%g" % VELOCIDADE_CARGA_KMH,
             "--passos", str(passos), "--realtime", "--sem-ponte", "--sem-radar",
             "--json", os.path.join(pasta, "run_carga.json")]
 

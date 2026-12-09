@@ -162,7 +162,7 @@ negativo_pytest "objeto novo só depois da confirmação (mutante: freia na 1ª 
     "${T_LOGICA}" AEB_LOGICA_PATH="${WORK}/l_sem_confirmacao.py"
 mutante ncap/dut/aeb_logica.py "${WORK}/l_ttc_invertido.py" "    if t <= lim.ttc_total:" "    if t >= lim.ttc_total:"
 negativo_pytest "comparação de TTC (mutante: invertida)" l_ttc_invertido \
-    "test_tabela_ttc_decisao test_fronteira_com_extrapolacao_entre_as_listas_no_passo_exato test_alvo_longe_que_some_e_solto_depois_do_coast_sem_frenagem test_objeto_novo_perto_do_t0_freia_so_depois_da_confirmacao test_sem_lista_do_radar_degradado_e_nao_inicia_frenagem test_salto_de_meas_counter_e_lista_incompleta_so_viram_flag" \
+    "test_tabela_ttc_decisao test_fronteira_com_extrapolacao_entre_as_listas_no_passo_exato test_alvo_longe_que_some_e_solto_depois_do_coast_sem_frenagem test_objeto_novo_perto_do_t0_freia_so_depois_da_confirmacao test_sem_lista_do_radar_degradado_e_nao_inicia_frenagem test_salto_de_meas_counter_e_lista_incompleta_so_viram_flag test_malha_fechada_usa_o_parcial_pedido_e_o_maximo_medido" \
     "${T_LOGICA}" AEB_LOGICA_PATH="${WORK}/l_ttc_invertido.py"
 mutante ncap/dut/aeb_logica.py "${WORK}/l_acel_crua.py" "    t = ttc(alvo, lim)
 " "    t = ttc(alvo, lim)

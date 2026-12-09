@@ -41,7 +41,19 @@ síncrono; 4 barramento CAN indisponível; 5 reta insuficiente para o "andando";
 inválido (no CCRs, 0 = aprovado); 9 mapa errado; 10 radar.dbc ausente (o radar
 ligado precisa do ncap/dbc/radar.dbc, que fica fora do git; --sem-radar desliga);
 11 servidor com janela (só o medir_desempenho recusa); 12 mapa da gravação diferente
-do servidor (só o ncap.replay); 130 interrompido (depois da limpeza).
+do servidor (só o ncap.replay); 13 ECU sem resposta (timeout; o teste reprova e o JSON é
+gravado); 14 a ECU filha não ficou pronta; 15 outra ECU respondendo no vcan0 antes de começar;
+130 interrompido (depois da limpeza).
+
+Malha fechada (Etapa 6, --ecu nenhuma|software|externa; padrão nenhuma = Etapas 1 a 4):
+  - antes de tocar no servidor, nenhum 0x0A0 pode aparecer por ECU_SILENCIO_S (senão, 15);
+  - software: sobe a ECU (python -m ncap.dut.aeb_ecu --pai-pid <este>) e espera "ECU pronta"
+    (senão, 14); no fim, SIGTERM nela (ela também sai sozinha se este processo morrer);
+  - externa: só espera o 0x0A0 (a ECU física da Etapa 11, ou uma ECU que você subiu);
+  - a cada passo, depois do 0x110: espera o 0x0A0 com o eco dele (ECU_TIMEOUT_S; senão, 13),
+    aplica freio = max(piloto, ECU) com o acelerador cortado e só então faz o tick (ncap/malha.py);
+  - qualquer 0x0A0 a mais (eco repetido ou de passo já respondido) deixa o teste inválido (8);
+  - no CCRs, a janela das tolerâncias termina no 1º pedido de freio.
 """
 import argparse
 import datetime
@@ -54,12 +66,14 @@ import time
 
 import carla
 
-from ncap import barramento, ccrs, config, estatisticas, estabilizacao, maquina, piloto, reta
+from ncap import barramento, ccrs, config, elo_ecu, estatisticas, estabilizacao, maquina, piloto, reta
+from ncap import malha as malha_mod
 from ncap import ponte as ponte_mod
 from ncap.ponte import Ponte
 from ncap import radar as radar_mod
 from ncap import servidor as servidor_local
 from ncap import visual as visual_mod
+from ncap.dut import processo as processo_ecu
 from ncap.tempo_real import RelogioTempoReal
 
 OK, ERRO, BUS_NAO_IMPLEMENTADO, SERVIDOR_SINCRONO, BUS_INDISPONIVEL, INTERROMPIDO = 0, 1, 2, 3, 4, 130
@@ -67,6 +81,7 @@ RETA_INSUFICIENTE, COLISAO, MAPA_ERRADO = 5, 6, 9
 RADAR_DBC_AUSENTE = 10
 SERVIDOR_COM_JANELA, MAPA_DA_GRAVACAO = 11, 12   # medir_desempenho e ncap.replay
 CCRS_REPROVADO, CCRS_INVALIDO = 7, 8          # CCRs: 0 aprovado, 7 reprovado, 8 inválido
+ECU_SEM_RESPOSTA, ECU_NAO_PRONTA, OUTRA_ECU = 13, 14, 15   # Etapa 6
 CODIGO_VEREDITO = {"aprovado": OK, "reprovado": CCRS_REPROVADO, "inválido": CCRS_INVALIDO}
 
 
@@ -196,7 +211,7 @@ def limpar(world, original, atores, configurou, log, client=None, gravacao=None)
 
 
 def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print, bus=None, ao_passo=None,
-             bus_radar=None, buses_painel=None):
+             bus_radar=None, buses_painel=None, bus_ecu=None):
     """Uma medição. Devolve o dicionário do relatório.
 
     bus: barramento do veículo; com ele (e sem --sem-ponte), a ponte publica o estado.
@@ -204,6 +219,8 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
     ao_passo(j, ego): chamado logo depois de a ponte e o radar lerem o estado da transmissão j
     (j = 0 antes do 1º passo); fora do tempo medido. Para os testes.
     buses_painel: {"veiculo", "radar"} só para o --visual (sockets próprios: o que a ECU vê).
+    bus_ecu: socket próprio no barramento do veículo para o 0x0A0 (--ecu software|externa; o
+    main passa pelo op.bus_ecu).
     """
     world = client.get_world()
     original = world.get_settings()
@@ -278,17 +295,26 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         if bus_radar is not None and not op.sem_radar:
             radar = radar_mod.Radar(bus_radar, op.passo, relogio=relogio)
             radar.preparar(world, ego)
+        malha = None
+        if op.ecu != "nenhuma":        # Etapa 6: a ECU no laço (passo travado)
+            bus_ecu = bus_ecu or getattr(op, "bus_ecu", None)
+            if ponte is None or bus_ecu is None:
+                raise RuntimeError("--ecu %s precisa da ponte (o 0x110) e do barramento da ECU" % op.ecu)
+            malha = malha_mod.Malha(ego, elo_ecu.EsperaEcu(bus_ecu, config.ECU_TIMEOUT_S, relogio=relogio),
+                                    config.FREIO_DECEL_TABELA, carla.VehicleControl)
         limite = limite_kmh(op)
         pi, controle = None, None
         if op.cenario == "andando":
             if limite is None:     # --velocidade-max 0: acelerador constante (teste de velocidade)
                 ego.apply_control(carla.VehicleControl(throttle=op.acelerador, steer=0.0, brake=0.0))
+                if malha:
+                    malha.piloto = malha.aplicado = (op.acelerador, 0.0)
             else:                  # o piloto PI segura o limite (acelerador até --acelerador)
                 pi = piloto.PilotoPI(limite, op.passo, acel_max=op.acelerador)
-                controle = _pilotar(ego, pi, controle)
+                controle = _pilotar(ego, pi, controle, malha)
         elif cenario:              # CCRs: o PI mira o meio da faixa [v, v + 1] do protocolo
             pi = piloto.PilotoPI(op.velocidade + config.CCRS_SETPOINT_ACIMA_KMH, op.passo)
-            controle = _pilotar(ego, pi, controle)
+            controle = _pilotar(ego, pi, controle, malha)
         inicio = ego.get_location()
         if radar:
             radar.atualizar()          # quadros da 1ª transmissão: 0x201, 0x700 e a 1ª lista de objetos
@@ -308,8 +334,11 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         log("medindo %s%d passos de %.0f ms (%s, %s, %s)..." % (
             "até o fim do teste, no máximo " if cenario else "", n_passos, op.passo * 1000, op.cenario, "tempo real" if op.realtime else "livre",
             "ponte no %s" % getattr(bus, "channel_info", "barramento do veículo") if ponte else "sem ponte")
-            + (", radar no %s" % getattr(bus_radar, "channel_info", "barramento do radar") if radar else ", sem radar"))
+            + (", radar no %s" % getattr(bus_radar, "channel_info", "barramento do radar") if radar else ", sem radar")
+            + (", ECU %s no laço (timeout %.0f ms)" % (op.ecu, config.ECU_TIMEOUT_S * 1000) if malha else ""))
         tempos, lacos, atrasos = [], [], []
+        parcelas = {"radar": [], "ponte": [], "espera_ecu": []}   # o resto do laço: tick + piloto + cenário
+        sem_resposta = None
         rt = RelogioTempoReal(op.passo, relogio=relogio, dormir=dormir) if op.realtime else None
         if rt:
             rt.iniciar()
@@ -319,19 +348,35 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
             # a lista do radar ANTES do 0x110 (Etapa 6, A2): o 0x110 fecha o passo
             if radar:
                 radar.enviar()
+            t_radar = relogio()
             if ponte:
                 ponte.enviar()         # logo depois do prazo: o jitter fica só no despertar
+            t_ponte = relogio()
+            if malha:                  # Etapa 6: espera o 0x0A0 deste 0x110, arbitra e aplica
+                try:
+                    malha.antes_do_tick(i, ponte.contador_0x110)
+                except elo_ecu.EcuSemResposta as erro:
+                    sem_resposta = erro
+                    break
             t0 = relogio()
             frame = world.tick()
-            tempos.append(relogio() - t0)
+            t1 = relogio()
+            tempos.append(t1 - t0)
+            if malha:
+                malha.tick_feito()     # o controle em vigor no tick que acabou de rodar
             if i == 0:
                 frame0 = frame
             if ponte:
                 ponte.atualizar(ego)
+            t2 = relogio()
             if radar:
                 radar.atualizar()      # só lê os atores nos passos em que publica
+            t3 = relogio()
+            parcelas["radar"].append((t_radar - inicio_laco) + (t3 - t2))
+            parcelas["ponte"].append((t_ponte - t_radar) + (t2 - t1))
+            parcelas["espera_ecu"].append(t0 - t_ponte)
             if pi is not None:         # piloto PI (ncap/piloto.py)
-                controle = _pilotar(ego, pi, controle)
+                controle = _pilotar(ego, pi, controle, malha)
             terminou = False
             if cenario:
                 cenario.registrar(i, frame)
@@ -355,14 +400,24 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         r["ego"]["velocidade_max_kmh"] = limite
         r["ego"]["reta_exigida_m"] = reta_exigida_m(op)
         r["colisoes"] = resumo_colisoes(list(colisoes), frame0)
+        r["parcelas"] = estatisticas.parcelas(parcelas, tempos, lacos, op.aquecimento, op.passo)
+        if malha:
+            malha.espera.drenar(len(tempos), segundos=config.ECU_DRENO_FINAL_S)   # 0x0A0 atrasados
+            r["ecu"] = dict(malha.resumo(op.aquecimento), modo=op.ecu, sem_resposta=None if sem_resposta is None else {
+                "passo": sem_resposta.passo, "contador": sem_resposta.contador,
+                "espera_ms": sem_resposta.espera_s * 1000.0, "mensagem": str(sem_resposta)})
         if cenario:
             r["passos"] = len(tempos)
-            r["ccrs"] = cenario.avaliar(list(colisoes))
+            # Etapa 6: a janela das tolerâncias termina no 1º pedido de freio da ECU
+            r["ccrs"] = cenario.avaliar(list(colisoes), fim_janela=malha.primeiro_pedido if malha else None)
             r["veredito"] = r["ccrs"]["veredito"]
             # D1 do laço só no JSON: no modo livre, o relógio não muda o resultado (Etapa 3)
-            r["criterio_laco"] = estatisticas.avaliar_laco(r)
+            r["criterio_laco"] = estatisticas.avaliar_laco(r) if r["laco"] else {
+                "aplica": False, "motivo": "laço sem amostras depois do aquecimento (a ECU não respondeu)"}
         else:
             r["veredito"] = ("REPROVADA: colisão (%d eventos)" % r["colisoes"]["n"]) if r["colisoes"]["n"] else "ok"
+        if malha:
+            _veredito_da_ecu(r)
         if gravacao is not None:
             imp = (r.get("ccrs") or {}).get("impacto") or {}
             t0 = (r.get("ccrs") or {}).get("t0") or {}
@@ -379,6 +434,36 @@ def executar(client, op, relogio=time.perf_counter, dormir=time.sleep, log=print
         limpar(world, original, atores, configurou, log, client=client, gravacao=gravacao)
 
 
+def _veredito_da_ecu(r):
+    """ECU sem resposta reprova (código 13); 0x0A0 a mais invalida (código 8)."""
+    e = r["ecu"]
+    if e["sem_resposta"]:
+        veredito, motivo = "reprovado", e["sem_resposta"]["mensagem"]
+    elif e["ecos_duplicados"]:
+        veredito, motivo = "inválido", ("%d 0x0A0 de passo já respondido: mais de uma ECU no barramento?"
+                                        % e["ecos_duplicados"])
+    else:
+        return
+    if r.get("ccrs"):
+        r["ccrs"]["veredito"] = veredito
+        r["ccrs"]["motivos"].append(motivo)
+        r["veredito"] = veredito
+    else:
+        r["veredito"] = "%s: %s" % (veredito.upper(), motivo)
+
+
+def codigo_de_saida(r):
+    e = r.get("ecu")
+    if e and e["sem_resposta"]:
+        return ECU_SEM_RESPOSTA
+    if e and e["ecos_duplicados"]:
+        return CCRS_INVALIDO
+    if r.get("ccrs"):
+        veredito = r["ccrs"]["veredito"]
+        return CODIGO_VEREDITO[veredito]
+    return COLISAO if r.get("colisoes", {}).get("n") else OK
+
+
 def _avisar_sem_janela(op, log):
     janela = servidor_local.com_janela(servidor_local.estado(op.host, op.porta, janela_esperada=True))
     if janela is False:
@@ -393,10 +478,13 @@ def velocidade_kmh(ego):
     return ponte_mod.velocidade_longitudinal_kmh(ego.get_velocity(), ego.get_transform().get_forward_vector())
 
 
-def _pilotar(ego, pi, anterior):
-    """Um passo do piloto PI; o controle só é enviado quando muda. Devolve o controle atual."""
+def _pilotar(ego, pi, anterior, malha=None):
+    """Um passo do piloto PI; o controle só é enviado quando muda. Devolve o controle atual.
+    Com a ECU (Etapa 6), quem aplica é a malha, antes do próximo tick (arbitragem)."""
     controle = pi.passo(velocidade_kmh(ego))
-    if controle != anterior:
+    if malha is not None:
+        malha.piloto = controle
+    elif controle != anterior:
         acel, freio = controle
         ego.apply_control(carla.VehicleControl(throttle=acel, steer=0.0, brake=freio))
     return controle
@@ -426,16 +514,16 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
         "visual": op.visual,
         "passos": op.passos,
         "aquecimento": aq,
-        "tick": estatisticas.resumo(tempos[aq:]),
-        "tick_aquecimento_max_ms": max(tempos[:aq]) * 1000.0 if aq else None,
+        "tick": _resumo(tempos[aq:]),
+        "tick_aquecimento_max_ms": max(tempos[:aq]) * 1000.0 if aq and tempos else None,
         # ticks que, sozinhos, já passaram do passo (no tempo real seriam atraso certo)
         "acima_do_passo": sum(1 for t in tempos[aq:] if t > op.passo),
         "acima_do_passo_aquecimento": sum(1 for t in tempos[:aq] if t > op.passo),
         # laço completo (envio + tick + leitura + codificação): o que o critério da Etapa 2 olha
-        "laco": estatisticas.resumo(lacos[aq:]),
+        "laco": _resumo(lacos[aq:]),
         "laco_acima_do_passo": sum(1 for t in lacos[aq:] if t > op.passo),
         # o que a ponte soma ao tick em cada passo (envio + leitura + codificação)
-        "laco_menos_tick": estatisticas.resumo([l - t for l, t in zip(lacos[aq:], tempos[aq:])]),
+        "laco_menos_tick": _resumo([l - t for l, t in zip(lacos[aq:], tempos[aq:])]),
         "ponte": ponte.resumo(aq) if ponte else None,
         "radar": radar.resumo(aq) if radar else None,
         "tempo_real": None,
@@ -452,9 +540,14 @@ def relatorio(client, world, op, tempos, atrasos, rt, indice, velocidade, distan
             rt.resumo(),
             overruns_apos_aquecimento=sum(1 for a in atrasos[aq:] if a > 0),
             atraso_max_apos_aquecimento_ms=max(atrasos[aq:]) * 1000.0 if atrasos[aq:] else 0.0,
-            periodo=estatisticas.resumo(rt.periodos[aq:]),
+            periodo=_resumo(rt.periodos[aq:]),
         )
     return r
+
+
+def _resumo(amostras):
+    """None sem amostras (Etapa 6: a ECU que não responde já no aquecimento encerra o laço)."""
+    return estatisticas.resumo(amostras) if len(amostras) else None
 
 
 def _servidor_no_relatorio(op, client):
@@ -472,7 +565,7 @@ def _seguro(f):
 
 
 def descrever(r):
-    t = r["tick"]
+    t = r["tick"] or dict(dict.fromkeys(("media_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms"), float("nan")), n=0)
     linha = ("%s/%s %s passo %.0f ms: média %.2f | p50 %.2f | p95 %.2f | p99 %.2f | máx %.2f ms (n=%d)"
              % (r["cenario"], r["modo"], r["mapa"], r["passo_s"] * 1000, t["media_ms"], t["p50_ms"],
                 t["p95_ms"], t["p99_ms"], t["max_ms"], t["n"]))
@@ -499,6 +592,17 @@ def descrever(r):
         linha += " | overruns %d (%d após o aquecimento), atraso máx %.2f ms" % (
             r["tempo_real"]["overruns"], r["tempo_real"]["overruns_apos_aquecimento"],
             r["tempo_real"]["atraso_max_ms"])
+    e = r.get("ecu")
+    if e:
+        esp = e["espera"] or {}
+        linha += " | ECU %s: %d respostas, espera p99 %.3f ms, máx %.3f ms, duplicados %d" % (
+            e["modo"], e["respondidos"], esp.get("p99_ms", float("nan")), esp.get("max_ms", float("nan")),
+            e["ecos_duplicados"])
+        if e["freio"]["primeiro_pedido_passo"] is not None:
+            linha += ", 1º pedido de freio no passo %d (atraso %s passo)" % (
+                e["freio"]["primeiro_pedido_passo"], e["freio"]["atraso_passos"])
+        if e["sem_resposta"]:
+            linha += " | %s" % e["sem_resposta"]["mensagem"]
     d1 = r.get("criterio_laco")
     if isinstance(d1, dict) and d1.get("aplica") is False:
         linha += " | D1 não se aplica (%s)" % d1["motivo"].split(":")[0]
@@ -573,6 +677,11 @@ def argumentos(argv=None):
     p.add_argument("--spawn", type=int, default=config.SPAWN_INDICE,
                    help="índice do ponto de spawn (padrão: o da estrada mais reta)")
     p.add_argument("--json", help="grava o relatório neste arquivo")
+    p.add_argument("--ecu", choices=("nenhuma", "software", "externa"), default="nenhuma",
+                   help="Etapa 6: software = sobe a ECU de AEB (ncap.dut.aeb_ecu) e espera o 0x0A0 a cada "
+                        "passo; externa = só espera o 0x0A0 (ECU física ou subida à parte)")
+    p.add_argument("--ecu-saida", default=config.ECU_SAIDA_DIR,
+                   help="--ecu software: pasta do log, do resumo e do stderr da ECU (padrão %(default)s)")
     op = p.parse_args(argv)
     if op.visual:
         if op.realtime:
@@ -583,6 +692,8 @@ def argumentos(argv=None):
         op.renderizacao = "manter"
     elif op.renderizacao is None:
         op.renderizacao = "desligar"
+    if op.ecu != "nenhuma" and op.sem_ponte:
+        p.error("--ecu %s precisa da ponte (o 0x110 fecha o passo): não combina com --sem-ponte" % op.ecu)
     if op.passos <= op.aquecimento:
         p.error("--passos tem que ser maior que --aquecimento (%d)" % op.aquecimento)
     if op.passo <= 0:
@@ -596,10 +707,11 @@ def argumentos(argv=None):
     return op
 
 
-def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
+def main(argv=None, fabrica_cliente=None, fabrica_bus=None, fabrica_ecu=None):
     op = argumentos(argv)
     signal.signal(signal.SIGTERM, _sigterm_handler)
     barramentos_painel = None
+    bus_ecu, ecu_filha = None, None
     # o barramento primeiro: --bus valuecan sai antes de encostar no servidor
     try:
         barramentos = barramento.abrir(op.bus, **({"fabrica": fabrica_bus} if fabrica_bus else {}))
@@ -615,6 +727,26 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
             # antes de tocar no servidor: o radar.dbc fica fora do git
             print("ERRO: %s" % radar_mod.mensagem_dbc_ausente(), file=sys.stderr)
             return RADAR_DBC_AUSENTE
+        if op.ecu != "nenhuma":
+            # Etapa 6, antes de tocar no servidor: ninguém respondendo 0x0A0 (uma ECU esquecida)
+            bus_ecu = op.bus_ecu = barramento.abrir_papel(
+                op.bus, "veiculo", **({"fabrica": fabrica_bus} if fabrica_bus else {}))
+            vistos = elo_ecu.silencio(bus_ecu, config.ECU_SILENCIO_S)
+            if vistos:
+                print("ERRO: outra ECU respondendo no %s: %d quadros 0x0A0 em %.0f ms antes de começar. "
+                      "Encerre a outra ECU (python -m ncap.dut.aeb_ecu) e repita." % (
+                          config.BARRAMENTOS[op.bus]["veiculo"], vistos, config.ECU_SILENCIO_S * 1000),
+                      file=sys.stderr)
+                return OUTRA_ECU
+            if op.ecu == "software":
+                if not radar_mod.dbc_existe():
+                    print("ERRO: %s" % radar_mod.mensagem_dbc_ausente(), file=sys.stderr)
+                    return RADAR_DBC_AUSENTE
+                os.makedirs(op.ecu_saida, exist_ok=True)
+                ecu_filha = (fabrica_ecu or processo_ecu.EcuFilha)(
+                    log=os.path.join(op.ecu_saida, "ecu.jsonl"), resumo=os.path.join(op.ecu_saida, "ecu_resumo.json"),
+                    stderr=os.path.join(op.ecu_saida, "ecu_stderr.txt"), timeout_pronta=config.ECU_PRONTA_TIMEOUT_S)
+                ecu_filha.subir()
         client = (fabrica_cliente or carla.Client)(op.host, op.porta)
         client.set_timeout(config.TIMEOUT_S)
         if op.visual:          # sockets próprios do painel (o que a ECU vê no CAN); o executar lê do op
@@ -630,6 +762,9 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
     except MapaErrado as erro:
         print("ERRO: %s" % erro, file=sys.stderr)
         return MAPA_ERRADO
+    except processo_ecu.EcuNaoPronta as erro:
+        print("ERRO: %s" % erro, file=sys.stderr)
+        return ECU_NAO_PRONTA
     except KeyboardInterrupt:
         print("interrompido; servidor restaurado.", file=sys.stderr)
         return INTERROMPIDO
@@ -637,20 +772,46 @@ def main(argv=None, fabrica_cliente=None, fabrica_bus=None):
         print("ERRO: %s" % erro, file=sys.stderr)
         return ERRO
     finally:
+        if ecu_filha is not None:
+            _parar_ecu(ecu_filha, op)
         barramento.fechar(barramentos)
         barramento.fechar(barramentos_painel)
+        barramento.fechar({"ecu": bus_ecu} if bus_ecu is not None else None)
     if r.get("gravacao") and os.path.exists(r["gravacao"]["arquivo"]):
         # o stop_recorder volta antes de o servidor terminar de escrever: o tamanho final, aqui
         r["gravacao"]["tamanho_bytes"] = os.path.getsize(r["gravacao"]["arquivo"])
+    if r.get("ecu") is not None and ecu_filha is not None:
+        r["ecu"]["processo"] = _resumo_da_ecu_filha(op)
     print(descrever(r))
     arq_json = op.json or (r["gravacao"]["arquivo"] + ".json" if r.get("gravacao") else None)
     if arq_json:
         with open(arq_json, "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=1)
         print("relatório: %s" % arq_json)
-    if r.get("ccrs"):
+    if r.get("ccrs") and not r.get("ecu"):
         return CODIGO_VEREDITO[r["ccrs"]["veredito"]]
-    return COLISAO if r.get("colisoes", {}).get("n") else OK
+    return codigo_de_saida(r)
+
+
+def _resumo_da_ecu_filha(op):
+    """O que a ECU filha disse ao sair (rc e o resumo dela, em ecu_resumo.json)."""
+    p = dict(getattr(op, "ecu_filha", None) or {}, pasta=op.ecu_saida)
+    try:
+        with open(os.path.join(op.ecu_saida, "ecu_resumo.json"), encoding="utf-8") as f:
+            p["resumo"] = json.load(f)
+    except (OSError, ValueError) as erro:
+        p["resumo"] = None
+        p["erro_resumo"] = str(erro)
+    return p
+
+
+def _parar_ecu(ecu_filha, op):
+    """SIGTERM na ECU que este processo subiu; o resumo dela vai para o relatório."""
+    try:
+        rc = ecu_filha.parar()
+        op.ecu_filha = {"rc": rc, "saida": ecu_filha.saida.strip().splitlines()[-1:] if ecu_filha.saida else []}
+    except Exception as erro:  # noqa: BLE001
+        print("ERRO ao encerrar a ECU: %s" % erro, file=sys.stderr)
 
 
 if __name__ == "__main__":

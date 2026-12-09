@@ -34,6 +34,17 @@ def abrir(bus, fabrica=can.Bus):
     return abertos
 
 
+def abrir_papel(bus, papel, fabrica=can.Bus):
+    """Mais um socket num dos canais (Etapa 6: o 0x0A0 da ECU, com filtro próprio no kernel).
+    Só o vcan (socketcan) por enquanto, como o abrir."""
+    canais = config.BARRAMENTOS.get(bus)
+    if canais is None:
+        raise ValueError("barramento desconhecido: %r (opções: %s)" % (bus, ", ".join(opcoes())))
+    if bus != "vcan":
+        raise NaoImplementado("%s: socket extra ainda não implementado; ver Etapa 11 no ROADMAP" % bus)
+    return fabrica(interface="socketcan", channel=canais[papel])
+
+
 def fechar(barramentos):
     """Fecha todos; um shutdown que falha não impede os outros."""
     erros = []

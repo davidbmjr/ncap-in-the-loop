@@ -240,6 +240,9 @@ ECU_PRONTA_TIMEOUT_S = 15.0   # PROPOSTA: a ECU filha tem que dizer "ECU pronta"
 # PROPOSTA: antes de começar, nenhum 0x0A0 pode aparecer no barramento por 100 ms (10 ciclos do
 # 0x110): uma ECU esquecida de outra execução responderia junto e contaminaria o teste.
 ECU_SILENCIO_S = 0.100
+# PROPOSTA: no fim, o dreno espera 50 ms (5 ciclos) por um 0x0A0 a mais (duplicado atrasado)
+ECU_DRENO_FINAL_S = 0.050
+ECU_SAIDA_DIR = "logs/ecu"    # log, resumo e stderr da ECU filha (--ecu software); logs/ fica fora do git
 # Conversão do pedido de desaceleração (0x0A0) em pedal de freio: pontos (pedal, m/s²) da
 # frenagem do ego no CARLA (python -m ncap.medir_frenagem). A desaceleração do pedal 1 é a
 # DECEL_MAX_CARLA. PROPOSTA PROVISÓRIA, linear com 8 m/s² (o suposto da Etapa 5): ainda NÃO
